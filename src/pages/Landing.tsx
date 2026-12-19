@@ -4,6 +4,7 @@ import { SiteScene } from "../components/SiteScene";
 import { PpeSign } from "../components/PpeSign";
 import { PPE_ITEMS } from "../../shared/ppe";
 import { useAuth } from "../lib/auth";
+import { SiteFooter } from "../components/SiteFooter";
 
 export default function Landing() {
   const { user } = useAuth();
@@ -71,10 +72,7 @@ export default function Landing() {
         </div>
       </section>
 
-      <footer className="footer">
-        <span>SafetyNet by Devnetra Consultancy</span>
-        <span>On-device inference. Only violation snapshots are stored.</span>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }
