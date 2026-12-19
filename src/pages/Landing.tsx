@@ -66,7 +66,6 @@ export default function Landing() {
             <div key={p.id} className="gearband__sign">
               <PpeSign id={p.id} size={64} />
               {p.label}
-              <small>{p.bn}</small>
             </div>
           ))}
         </div>

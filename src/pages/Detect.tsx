@@ -281,7 +281,7 @@ export default function Detect() {
                   <label key={p.id} className="gear-toggle">
                     <input type="checkbox" checked={on} onChange={() => toggle(p.id)} />
                     <PpeSign id={p.id} size={36} tone={on ? "default" : "muted"} />
-                    <span className="gear-toggle__text">{p.label}<small>{p.bn}</small></span>
+                    <span className="gear-toggle__text">{p.label}</span>
                   </label>
                 );
               })}
