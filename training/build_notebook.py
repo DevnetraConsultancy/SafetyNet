@@ -64,9 +64,13 @@ SAVE_TO_DRIVE = False
 """),
     md("## 2. GPU check and install"),
     code("""
-!nvidia-smi --query-gpu=name,memory.total --format=csv || echo "No GPU: Runtime > Change runtime type > T4 GPU"
+import shutil, subprocess
+if shutil.which("nvidia-smi") is None:
+    raise SystemExit("❌ No GPU. Click Runtime → Change runtime type → choose T4 GPU → Save. "
+                     "Then click Runtime → Run all again. (The bottom bar must say T4, not only 'High RAM'.)")
+print(subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"], capture_output=True, text=True).stdout)
 !pip -q install "rfdetr[train,augment,onnx]==1.13.2"
-!python -c "import rfdetr, torch, onnxruntime; print('RF-DETR', rfdetr.__version__, '| torch', torch.__version__, '| GPU', torch.cuda.is_available())"
+!python -c "from importlib.metadata import version as v; import torch; print('RF-DETR', v('rfdetr'), '| torch', torch.__version__, '| GPU', torch.cuda.is_available())"
 """),
     code("%%writefile prepare_dataset.py\n" + prep),
     code("%%writefile evaluate_onnx.py\n" + evalsrc),
