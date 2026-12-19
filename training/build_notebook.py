@@ -45,7 +45,7 @@ If a cell shows an error, the cells after it stop with a short message that poin
 # Model size: "nano" (fastest in the browser), "small" (balanced, recommended), "medium" (most accurate, slower)
 MODEL_SIZE = "small"
 EPOCHS = 60
-BATCH_SIZE = 8            # lower to 4 if you see "CUDA out of memory"
+BATCH_SIZE = 4            # safe for a T4; lower to 2 if you see "CUDA out of memory"
 MODEL_NAME = "RF-DETR PPE"  # shown on the website
 
 # Optional extra public datasets from Roboflow Universe (needs a free Roboflow API key).

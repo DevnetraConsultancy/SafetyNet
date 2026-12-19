@@ -6,8 +6,11 @@ Writes <export_dir>/result.json with the ONNX path, input size and metrics.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import shutil
 import sys
+import time
 from pathlib import Path
 
 from evaluate_onnx import evaluate
@@ -28,6 +31,18 @@ def main(settings_path: str) -> None:
     Model = {"nano": RFDETRNano, "small": RFDETRSmall, "medium": RFDETRMedium}[s["model_size"]]
     ckpt = Path(s["checkpoint_dir"]); ckpt.mkdir(parents=True, exist_ok=True)
     export_dir = Path(s["export_dir"]); export_dir.mkdir(parents=True, exist_ok=True)
+
+    # Resume only a run with the same model size and the same training data. Otherwise keep the old
+    # checkpoints aside and start fresh (e.g. after changing MODEL_SIZE or adding a Lab export).
+    ann = (Path(s["dataset_dir"]) / "train" / "_annotations.coco.json").read_bytes()
+    run_key = {"model_size": s["model_size"], "classes": CLASSES, "data": hashlib.sha1(ann).hexdigest()}
+    key_file = ckpt / "run.json"
+    if any(ckpt.iterdir()) and (not key_file.exists() or json.loads(key_file.read_text()) != run_key):
+        old = ckpt.with_name(f"{ckpt.name}_old_{time.strftime('%Y%m%d_%H%M%S')}")
+        shutil.move(str(ckpt), old)
+        print("Settings or data changed: earlier checkpoints moved to", old, flush=True)
+        ckpt.mkdir(parents=True)
+    key_file.write_text(json.dumps(run_key))
 
     if s.get("epochs", 0) > 0:
         resume = ckpt / "last.ckpt"  # written after every epoch
