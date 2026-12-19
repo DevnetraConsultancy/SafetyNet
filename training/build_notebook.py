@@ -172,7 +172,7 @@ if ADD_LAB_EXPORT:
         SOURCES += ["--coco", str(dest)]
         print("Added", dest)
 """),
-    md("## 5. Merge into one dataset"),
+    md("## 5. Merge into one dataset\n\nLarge photos are shrunk to 1,280 px on every CPU core. With about 17,000 photos this takes 5 to 15 minutes; progress prints every 500 photos. The GPU is idle until step 6, so a Colab warning about an unused GPU here is normal."),
     code("""
 import subprocess, sys
 subprocess.run([sys.executable, "prepare_dataset.py", "--out", "/content/dataset", *SOURCES], check=True)

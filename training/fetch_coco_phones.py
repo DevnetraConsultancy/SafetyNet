@@ -24,7 +24,9 @@ def load_instances(cache: Path) -> list[tuple[str, dict]]:
     zpath = cache / "annotations_trainval2017.zip"
     if not zpath.exists():
         print("Downloading COCO annotations (241 MB)…", flush=True)
-        urllib.request.urlretrieve(ANN_URL, zpath)
+        tmp = zpath.with_suffix(".part")
+        urllib.request.urlretrieve(ANN_URL, tmp)
+        tmp.rename(zpath)
     with zipfile.ZipFile(zpath) as z:
         return [(split, json.loads(z.read(f"annotations/instances_{split}.json")))
                 for split in ("train2017", "val2017")]
@@ -77,8 +79,12 @@ def main() -> None:
             return False
 
     print(f"Downloading {len(merged['images'])} COCO images with a person and a phone…", flush=True)
+    ok = []
     with ThreadPoolExecutor(32) as pool:
-        ok = list(pool.map(fetch, merged["images"]))
+        for good in pool.map(fetch, merged["images"]):
+            ok.append(good)
+            if len(ok) % 500 == 0:
+                print(f"  {len(ok)}/{len(merged['images'])}", flush=True)
     merged["images"] = [im for im, good in zip(merged["images"], ok) if good]
     for im in merged["images"]:
         im.pop("_split", None)

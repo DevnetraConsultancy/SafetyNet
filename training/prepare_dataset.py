@@ -22,7 +22,9 @@ import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import os
 import xml.etree.ElementTree as ET
+from concurrent.futures import ProcessPoolExecutor
 
 from PIL import Image
 
@@ -201,21 +203,30 @@ def split(items: list[Item], valid: float, test: float, seed: int) -> dict[str, 
     return out
 
 
+def _shrink(job: tuple[str, str, int, int]) -> tuple[int, int]:
+    """Resize one photo (runs in a worker process). draft() lets JPEG decode at reduced size, which is much faster."""
+    src, dst, w, h = job
+    with Image.open(src) as im:
+        im.draft("RGB", (w, h))
+        im = im.convert("RGB").resize((w, h), Image.BILINEAR if max(im.size) > 2 * max(w, h) else Image.LANCZOS)
+        im.save(dst, quality=92)
+    return w, h
+
+
 def write_coco(items: list[Item], dest: Path, max_side: int = 1280) -> None:
     """Write images and annotations. Images larger than max_side are shrunk (boxes scaled to match),
-    which keeps a dataset of many high-resolution photos fast to train on."""
+    which keeps a dataset of many high-resolution photos fast to train on. Uses every CPU core."""
     dest.mkdir(parents=True, exist_ok=True)
-    images, anns = [], []
+    images, anns, jobs = [], [], []
     aid = 1
     for n, it in enumerate(items, start=1):
         k = min(1.0, max_side / max(it.width, it.height)) if max_side else 1.0
         if k < 1.0:
             fname = f"{n:06d}.jpg"
-            with Image.open(it.image) as im:
-                im = im.convert("RGB").resize((max(1, round(it.width * k)), max(1, round(it.height * k))), Image.LANCZOS)
-                im.save(dest / fname, quality=92)
+            nw, nh = max(1, round(it.width * k)), max(1, round(it.height * k))
+            jobs.append((str(it.image), str(dest / fname), nw, nh))
             it.boxes = [(c, x * k, y * k, w * k, h * k) for c, x, y, w, h in it.boxes]
-            it.width, it.height = im.size
+            it.width, it.height = nw, nh
         else:
             fname = f"{n:06d}{it.image.suffix.lower()}"
             shutil.copy2(it.image, dest / fname)
@@ -229,6 +240,12 @@ def write_coco(items: list[Item], dest: Path, max_side: int = 1280) -> None:
                          "bbox": [round(x, 2), round(y, 2), round(w, 2), round(h, 2)],
                          "area": round(w * h, 2), "iscrowd": 0})
             aid += 1
+    if jobs:
+        print(f"  {dest.name}: shrinking {len(jobs)} large photos on {os.cpu_count()} CPU cores…", flush=True)
+        with ProcessPoolExecutor() as pool:
+            for done, _ in enumerate(pool.map(_shrink, jobs, chunksize=16), start=1):
+                if done % 500 == 0 or done == len(jobs):
+                    print(f"    {done}/{len(jobs)}", flush=True)
     cats = [{"id": i, "name": c, "supercategory": "ppe"} for i, c in enumerate(CLASSES)]
     (dest / "_annotations.coco.json").write_text(json.dumps({"images": images, "annotations": anns, "categories": cats}))
 
