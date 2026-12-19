@@ -24,12 +24,22 @@ export default function Events() {
       .catch((e: Error) => setError(e.message));
   }, []);
 
-  async function mark(id: string, patch: { sentToTraining: boolean }) {
-    await api(`/events/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
-    setEvents((list) => list?.map((e) => e.id === id ? {
-      ...e,
-      sent_to_training: Number(patch.sentToTraining),
-    } : e) ?? null);
+  async function sendToLab(e: EventRow) {
+    if (!e.image_url) return;
+    setError(null);
+    try {
+      // The Lab needs the snapshot's pixel size for its boxes.
+      const size = await new Promise<{ width: number; height: number }>((res, rej) => {
+        const img = new Image();
+        img.onload = () => res({ width: img.naturalWidth, height: img.naturalHeight });
+        img.onerror = () => rej(new Error("Snapshot could not be loaded."));
+        img.src = e.image_url!;
+      });
+      await api(`/events/${e.id}/to-lab`, { method: "POST", body: JSON.stringify(size) });
+      setEvents((list) => list?.map((x) => (x.id === e.id ? { ...x, sent_to_training: 1 } : x)) ?? null);
+    } catch (err) {
+      setError((err as Error).message);
+    }
   }
 
   return (
@@ -86,9 +96,11 @@ export default function Events() {
                   {isAdmin && <td>{e.user_name}</td>}
                   {isAdmin && (
                     <td>
-                      <button className="btn btn--ghost btn--sm" onClick={() => mark(e.id, { sentToTraining: !e.sent_to_training })}>
-                        {e.sent_to_training ? "Queued for training" : "Add to training set"}
-                      </button>
+                      {e.sent_to_training ? (
+                        <span className="status-chip is-done">In Training Lab</span>
+                      ) : (
+                        <button className="btn btn--ghost btn--sm" onClick={() => sendToLab(e)} disabled={!e.image_url}>Add to training set</button>
+                      )}
                     </td>
                   )}
                 </tr>

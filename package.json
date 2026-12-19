@@ -17,6 +17,7 @@
     "@fontsource/barlow-semi-condensed": "^5.3.1",
     "@tensorflow-models/coco-ssd": "^2.2.3",
     "@tensorflow/tfjs": "^4.22.0",
+    "fflate": "^0.8.4",
     "hono": "^5.0.3",
     "onnxruntime-web": "^1.31.1",
     "react": "^19.3.1",

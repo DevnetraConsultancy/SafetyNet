@@ -222,15 +222,198 @@ app.get("/events/:id/image", requireUser, async (c) => {
   return new Response(obj.body, { headers: { "content-type": "image/jpeg", "cache-control": "private, max-age=3600" } });
 });
 
-app.patch("/events/:id", requireUser, requireAdmin, async (c) => {
-  const body = await c.req.json<{ reviewed?: boolean; sentToTraining?: boolean }>();
+/** Admin: copy a violation snapshot into the Training Lab so hard cases feed the next training round. */
+app.post("/events/:id/to-lab", requireUser, requireAdmin, async (c) => {
+  const id = c.req.param("id");
+  const ev = await c.env.DB.prepare("SELECT image_key, sent_to_training FROM events WHERE id = ?")
+    .bind(id).first<{ image_key: string | null; sent_to_training: number }>();
+  if (!ev?.image_key) return c.json({ error: "This event has no snapshot." }, 404);
+  if (ev.sent_to_training) return c.json({ ok: true, already: true });
+  const { width, height } = await c.req.json<{ width?: number; height?: number }>().catch(() => ({} as { width?: number; height?: number }));
+  if (!width || !height) return c.json({ error: "Image size is required." }, 400);
+  const obj = await c.env.BUCKET.get(ev.image_key);
+  if (!obj) return c.json({ error: "Snapshot file is missing." }, 404);
+  const labId = crypto.randomUUID();
+  const key = `lab/${labId}.jpg`;
+  await c.env.BUCKET.put(key, obj.body, { httpMetadata: { contentType: "image/jpeg" } });
+  await c.env.DB.batch([
+    c.env.DB.prepare("INSERT INTO lab_images (id, image_key, width, height, source, event_id, created_by) VALUES (?, ?, ?, ?, 'event', ?, ?)")
+      .bind(labId, key, Math.round(width), Math.round(height), id, c.get("user").id),
+    c.env.DB.prepare("UPDATE events SET sent_to_training = 1 WHERE id = ?").bind(id),
+  ]);
+  return c.json({ ok: true, labImageId: labId });
+});
+
+// ---------- models ----------
+
+interface ModelRow {
+  id: string; name: string; config: string; map50_95: number | null; map50: number | null;
+  size_bytes: number | null; status: string; active: number; created_at: string; activated_at: string | null;
+}
+const MODEL_FILES = ["model.onnx", "config.json"];
+const PART_SIZE_MAX = 95 * 1024 * 1024;
+
+function modelOut(r: ModelRow) {
+  return { ...r, config: JSON.parse(r.config), active: !!r.active };
+}
+
+/** The model that Live monitoring should load (any signed-in user). */
+app.get("/models/active", requireUser, async (c) => {
+  const r = await c.env.DB.prepare("SELECT * FROM models WHERE active = 1 AND status = 'ready' LIMIT 1").first<ModelRow>();
+  if (!r) return c.json({ model: null });
+  return c.json({ model: { ...modelOut(r), fileBase: `/api/models/${r.id}/files/` } });
+});
+
+app.get("/models/:id/files/:name", requireUser, async (c) => {
+  const name = c.req.param("name") ?? "";
+  if (!MODEL_FILES.includes(name)) return c.json({ error: "Not found." }, 404);
+  const obj = await c.env.BUCKET.get(`models/${c.req.param("id")}/${name}`);
+  if (!obj) return c.json({ error: "Not found." }, 404);
+  return new Response(obj.body, {
+    headers: {
+      "content-type": name.endsWith(".json") ? "application/json" : "application/octet-stream",
+      "content-length": String(obj.size),
+      // Model files never change after upload, so browsers may cache them for a long time.
+      "cache-control": "private, max-age=31536000, immutable",
+    },
+  });
+});
+
+app.get("/models", requireUser, requireAdmin, async (c) => {
+  const { results } = await c.env.DB.prepare("SELECT * FROM models ORDER BY created_at DESC").all<ModelRow>();
+  return c.json({ models: results.map(modelOut) });
+});
+
+/** Start a model upload. The browser then sends model.onnx in parts (R2 multipart upload). */
+app.post("/models", requireUser, requireAdmin, async (c) => {
+  const body = await c.req.json<{ name?: string; config?: Record<string, unknown>; size?: number }>();
+  const cfg = body.config;
+  if (!cfg || !Array.isArray(cfg.classes) || !Number.isInteger(cfg.inputSize)) {
+    return c.json({ error: "config.json must contain classes and inputSize." }, 400);
+  }
+  const m = (cfg.metrics ?? {}) as { map50_95?: number; map50?: number };
+  const id = crypto.randomUUID();
+  const name = String(body.name || cfg.name || "Untitled model").slice(0, 80);
+  await c.env.BUCKET.put(`models/${id}/config.json`, JSON.stringify(cfg), { httpMetadata: { contentType: "application/json" } });
+  const upload = await c.env.BUCKET.createMultipartUpload(`models/${id}/model.onnx`);
   await c.env.DB.prepare(
-    "UPDATE events SET reviewed = COALESCE(?, reviewed), sent_to_training = COALESCE(?, sent_to_training) WHERE id = ?",
-  ).bind(
-    body.reviewed === undefined ? null : Number(body.reviewed),
-    body.sentToTraining === undefined ? null : Number(body.sentToTraining),
-    c.req.param("id"),
-  ).run();
+    "INSERT INTO models (id, name, config, map50_95, map50, size_bytes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  ).bind(id, name, JSON.stringify(cfg), typeof m.map50_95 === "number" ? m.map50_95 : null,
+    typeof m.map50 === "number" ? m.map50 : null, Number(body.size) || null, c.get("user").id).run();
+  return c.json({ id, uploadId: upload.uploadId, partSize: 50 * 1024 * 1024 }, 201);
+});
+
+app.put("/models/:id/parts/:n", requireUser, requireAdmin, async (c) => {
+  const uploadId = c.req.query("uploadId");
+  const n = Number(c.req.param("n"));
+  if (!uploadId || !Number.isInteger(n) || n < 1 || n > 10000) return c.json({ error: "Bad part request." }, 400);
+  const len = Number(c.req.header("content-length"));
+  if (!len || len > PART_SIZE_MAX) return c.json({ error: "Each part must be under 95 MB." }, 413);
+  const upload = c.env.BUCKET.resumeMultipartUpload(`models/${c.req.param("id")}/model.onnx`, uploadId);
+  const part = await upload.uploadPart(n, c.req.raw.body!);
+  return c.json(part);
+});
+
+app.post("/models/:id/complete", requireUser, requireAdmin, async (c) => {
+  const { uploadId, parts } = await c.req.json<{ uploadId: string; parts: R2UploadedPart[] }>();
+  const id = c.req.param("id");
+  const upload = c.env.BUCKET.resumeMultipartUpload(`models/${id}/model.onnx`, uploadId);
+  const obj = await upload.complete(parts);
+  await c.env.DB.prepare("UPDATE models SET status = 'ready', size_bytes = ? WHERE id = ?").bind(obj.size, id).run();
+  return c.json({ ok: true });
+});
+
+/** Activate a model. A model is only switched on if it scores at least as well as the one in use. */
+app.post("/models/:id/activate", requireUser, requireAdmin, async (c) => {
+  const id = c.req.param("id");
+  const next = await c.env.DB.prepare("SELECT * FROM models WHERE id = ?").bind(id).first<ModelRow>();
+  if (!next || next.status !== "ready") return c.json({ error: "Model not found or upload not finished." }, 404);
+  const cur = await c.env.DB.prepare("SELECT * FROM models WHERE active = 1 LIMIT 1").first<ModelRow>();
+  if (cur && cur.id !== id && cur.map50_95 != null && (next.map50_95 == null || next.map50_95 < cur.map50_95)) {
+    return c.json({ error: `Not activated: mAP ${pct(next.map50_95)} is lower than the active model (${pct(cur.map50_95)}).` }, 409);
+  }
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE models SET active = 0 WHERE active = 1"),
+    c.env.DB.prepare("UPDATE models SET active = 1, activated_at = datetime('now') WHERE id = ?").bind(id),
+  ]);
+  return c.json({ ok: true });
+});
+
+function pct(v: number | null) {
+  return v == null ? "unknown" : `${(v * 100).toFixed(1)}%`;
+}
+
+app.delete("/models/:id", requireUser, requireAdmin, async (c) => {
+  const id = c.req.param("id");
+  const r = await c.env.DB.prepare("SELECT active FROM models WHERE id = ?").bind(id).first<{ active: number }>();
+  if (!r) return c.json({ error: "Not found." }, 404);
+  if (r.active) return c.json({ error: "The active model cannot be deleted." }, 400);
+  await c.env.BUCKET.delete(MODEL_FILES.map((f) => `models/${id}/${f}`));
+  await c.env.DB.prepare("DELETE FROM models WHERE id = ?").bind(id).run();
+  return c.json({ ok: true });
+});
+
+// ---------- Training Lab ----------
+
+const LAB_CLASSES = ["person", "helmet", "no_helmet", "vest", "no_vest", "shoes", "no_shoes", "gloves", "no_gloves",
+  "goggles", "no_goggles", "mask", "no_mask"];
+
+interface LabRow { id: string; image_key: string; width: number; height: number; source: string; event_id: string | null;
+  annotations: string; status: string; created_at: string; updated_at: string | null }
+
+function labOut(r: LabRow) {
+  return { ...r, annotations: JSON.parse(r.annotations), url: `/api/lab/images/${r.id}/file` };
+}
+
+app.get("/lab/images", requireUser, requireAdmin, async (c) => {
+  const { results } = await c.env.DB.prepare("SELECT * FROM lab_images ORDER BY created_at DESC LIMIT 1000").all<LabRow>();
+  return c.json({ images: results.map(labOut), classes: LAB_CLASSES });
+});
+
+app.post("/lab/images", requireUser, requireAdmin, async (c) => {
+  const form = await c.req.formData();
+  const file = form.get("image");
+  const width = Number(form.get("width")), height = Number(form.get("height"));
+  if (!file || typeof file === "string") return c.json({ error: "No image received." }, 400);
+  const f = file as unknown as File;
+  if (!/^image\/(jpeg|png|webp)$/.test(f.type)) return c.json({ error: "Use JPG, PNG or WebP images." }, 415);
+  if (f.size > 15 * 1024 * 1024) return c.json({ error: "Image is larger than 15 MB." }, 413);
+  if (!width || !height) return c.json({ error: "Image size is required." }, 400);
+  const id = crypto.randomUUID();
+  const ext = f.type === "image/png" ? "png" : f.type === "image/webp" ? "webp" : "jpg";
+  const key = `lab/${id}.${ext}`;
+  await c.env.BUCKET.put(key, f.stream(), { httpMetadata: { contentType: f.type } });
+  await c.env.DB.prepare("INSERT INTO lab_images (id, image_key, width, height, source, created_by) VALUES (?, ?, ?, ?, 'upload', ?)")
+    .bind(id, key, Math.round(width), Math.round(height), c.get("user").id).run();
+  const row = await c.env.DB.prepare("SELECT * FROM lab_images WHERE id = ?").bind(id).first<LabRow>();
+  return c.json({ image: labOut(row!) }, 201);
+});
+
+app.get("/lab/images/:id/file", requireUser, requireAdmin, async (c) => {
+  const r = await c.env.DB.prepare("SELECT image_key FROM lab_images WHERE id = ?").bind(c.req.param("id")).first<{ image_key: string }>();
+  const obj = r && (await c.env.BUCKET.get(r.image_key));
+  if (!obj) return c.json({ error: "Not found." }, 404);
+  return new Response(obj.body, {
+    headers: { "content-type": obj.httpMetadata?.contentType ?? "image/jpeg", "cache-control": "private, max-age=86400" },
+  });
+});
+
+app.put("/lab/images/:id", requireUser, requireAdmin, async (c) => {
+  const { annotations } = await c.req.json<{ annotations?: { label: string; x: number; y: number; w: number; h: number }[] }>();
+  if (!Array.isArray(annotations)) return c.json({ error: "annotations must be a list." }, 400);
+  const clean = annotations
+    .filter((a) => LAB_CLASSES.includes(a.label) && [a.x, a.y, a.w, a.h].every(Number.isFinite) && a.w >= 1 && a.h >= 1)
+    .map((a) => ({ label: a.label, x: +a.x.toFixed(1), y: +a.y.toFixed(1), w: +a.w.toFixed(1), h: +a.h.toFixed(1) }));
+  await c.env.DB.prepare("UPDATE lab_images SET annotations = ?, status = 'labeled', updated_at = datetime('now') WHERE id = ?")
+    .bind(JSON.stringify(clean), c.req.param("id")).run();
+  return c.json({ ok: true, annotations: clean });
+});
+
+app.delete("/lab/images/:id", requireUser, requireAdmin, async (c) => {
+  const r = await c.env.DB.prepare("SELECT image_key FROM lab_images WHERE id = ?").bind(c.req.param("id")).first<{ image_key: string }>();
+  if (!r) return c.json({ error: "Not found." }, 404);
+  await c.env.BUCKET.delete(r.image_key);
+  await c.env.DB.prepare("DELETE FROM lab_images WHERE id = ?").bind(c.req.param("id")).run();
   return c.json({ ok: true });
 });
 

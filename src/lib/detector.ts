@@ -7,6 +7,7 @@ export type Frame = HTMLVideoElement | HTMLImageElement | HTMLCanvasElement;
 
 export interface Engine {
   name: string;
+  classes?: string[];
   ppeAware: boolean;           // true when the model can see helmets, shoes, etc.
   detect(frame: Frame): Promise<Detection[]>;
 }
@@ -58,10 +59,10 @@ interface RfDetrConfig {
 
 const BASE = "/models/ppe/";
 
-async function loadRfDetr(cfg: RfDetrConfig): Promise<Engine> {
+async function loadRfDetr(cfg: RfDetrConfig, base: string): Promise<Engine> {
   const ort = await import("onnxruntime-web");
   ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
-  const session = await ort.InferenceSession.create(BASE + (cfg.model ?? "model.onnx"), {
+  const session = await ort.InferenceSession.create(base + (cfg.model ?? "model.onnx"), {
     executionProviders: ["webgpu", "wasm"],
   });
   const S = cfg.inputSize;
@@ -74,6 +75,7 @@ async function loadRfDetr(cfg: RfDetrConfig): Promise<Engine> {
 
   return {
     name: cfg.name ?? "RF-DETR PPE model",
+    classes: cfg.classes,
     ppeAware: true,
     async detect(frame) {
       const { w, h } = frameSize(frame);
@@ -93,16 +95,20 @@ async function loadRfDetr(cfg: RfDetrConfig): Promise<Engine> {
       const L = logits.data as Float32Array;
       const Q = boxes.length / 4;
       const thr = cfg.scoreThreshold ?? 0.4;
+      // RF-DETR scores every (query, class) pair with its own sigmoid. The last slot is "no object" when the
+      // model has one more slot than classes, so it is skipped.
+      const nC = Math.min(C, cfg.classes.length);
+      const logitThr = Math.log(thr / (1 - thr));
       const dets: Detection[] = [];
       for (let q = 0; q < Q; q++) {
-        let best = -Infinity, bi = -1;
-        for (let c = 0; c < C; c++) { const v = L[q * C + c]; if (v > best) { best = v; bi = c; } }
-        const score = 1 / (1 + Math.exp(-best));
-        const label = cfg.classes[bi];
-        if (score < thr || !label) continue;
-        const [cx, cy, bw, bh] = [boxes[q * 4], boxes[q * 4 + 1], boxes[q * 4 + 2], boxes[q * 4 + 3]];
-        dets.push({ label, score, x: (cx - bw / 2) * w, y: (cy - bh / 2) * h, w: bw * w, h: bh * h });
+        for (let c = 0; c < nC; c++) {
+          const v = L[q * C + c];
+          if (v <= logitThr) continue;
+          const [cx, cy, bw, bh] = [boxes[q * 4], boxes[q * 4 + 1], boxes[q * 4 + 2], boxes[q * 4 + 3]];
+          dets.push({ label: cfg.classes[c], score: 1 / (1 + Math.exp(-v)), x: (cx - bw / 2) * w, y: (cy - bh / 2) * h, w: bw * w, h: bh * h });
+        }
       }
+      dets.sort((a, b) => b.score - a.score);
       return dets;
     },
   };
@@ -110,13 +116,23 @@ async function loadRfDetr(cfg: RfDetrConfig): Promise<Engine> {
 
 let cached: Promise<Engine> | null = null;
 
+/** Order: model activated in the Training Lab -> model file shipped with the site -> person-only baseline. */
 export function getEngine(): Promise<Engine> {
   if (!cached) {
     cached = (async () => {
       try {
+        const res = await fetch("/api/models/active", { credentials: "same-origin" });
+        if (res.ok) {
+          const { model } = (await res.json()) as { model: { config: RfDetrConfig; fileBase: string; name: string } | null };
+          if (model) return await loadRfDetr({ ...model.config, name: model.name }, model.fileBase);
+        }
+      } catch (e) {
+        console.warn("Active model could not be loaded.", e);
+      }
+      try {
         const res = await fetch(BASE + "config.json", { cache: "no-store" });
         if (res.ok && res.headers.get("content-type")?.includes("json")) {
-          return await loadRfDetr((await res.json()) as RfDetrConfig);
+          return await loadRfDetr((await res.json()) as RfDetrConfig, BASE);
         }
       } catch (e) {
         console.warn("PPE model not available, falling back to person detector.", e);
@@ -126,4 +142,9 @@ export function getEngine(): Promise<Engine> {
     cached.catch(() => { cached = null; });
   }
   return cached;
+}
+
+/** Forget the loaded model so the next getEngine() picks up a newly activated one. */
+export function resetEngine() {
+  cached = null;
 }
