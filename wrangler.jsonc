@@ -1,0 +1,23 @@
+{
+  // Cloudflare Worker: serves the website (dist/) and the /api routes.
+  "name": "safetynet",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "safetynet", "database_id": "REPLACE_AFTER_wrangler_d1_create", "migrations_dir": "migrations" }
+  ],
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "safetynet-media" }],
+  "vars": {
+    // Comma-separated Google emails that become Admin on first login.
+    "ADMIN_EMAILS": "",
+    // Paste the Google OAuth Web Client ID here (Phase 5).
+    "GOOGLE_CLIENT_ID": "",
+    // "true" only for local testing: shows a "Demo sign-in" button. Must be "false" in production.
+    "DEV_LOGIN": "false"
+  }
+}
