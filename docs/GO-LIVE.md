@@ -20,7 +20,7 @@ Cloudflare builds and publishes the site straight from GitHub every time `main` 
 | 5 | Workers & Pages → safetynet → Settings → Variables and Secrets | Add **Secret** `SESSION_SECRET` = any random text of 32+ characters. Save (the site redeploys). |
 | 6 | Same page, top | Copy the live address, e.g. `https://safetynet.<your-subdomain>.workers.dev`. |
 | 7 | Google Cloud Console → APIs & Services → Credentials → SafetyNet Web | Add that address under **Authorised JavaScript origins**. Save. Wait 5 minutes. |
-| 8 | The live site | Sign in with Google **first**. The first account to sign in becomes Administrator. |
+| 8 | The live site | Sign in with the Google account listed in `ADMIN_EMAILS` (`wrangler.jsonc`). It becomes Administrator; everyone else is a User. |
 
 ## Later
 

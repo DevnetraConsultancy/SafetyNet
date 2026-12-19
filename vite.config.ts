@@ -13,6 +13,7 @@ const dropOrtWasm = (): Plugin => ({
 // During `npm run dev`, API calls go to the local Cloudflare Worker (wrangler dev, port 8787).
 export default defineConfig({
   plugins: [react(), dropOrtWasm()],
+  define: { __BUILD_TIME__: JSON.stringify(new Date().toISOString()) },
   server: { proxy: { "/api": "http://localhost:8787" } },
   optimizeDeps: { exclude: ["onnxruntime-web"] },
   build: { chunkSizeWarningLimit: 1000 },
