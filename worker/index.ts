@@ -53,9 +53,11 @@ async function upsertUser(env: Env, email: string, name: string, picture: string
       .bind(name, picture, role, existing.id).run();
     return { id: existing.id, email, name, picture, role };
   }
-  const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<{ n: number }>();
-  // The very first person to sign in becomes admin, so a fresh install is never locked out.
-  const role: Role = adminList(env).includes(email) || (count?.n ?? 0) === 0 ? "admin" : "user";
+  // Admins come from ADMIN_EMAILS. Only when that list is empty does the first person to sign in become admin,
+  // so a fresh install is never locked out.
+  const admins = adminList(env);
+  const count = admins.length ? null : await env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<{ n: number }>();
+  const role: Role = admins.includes(email) || (count !== null && (count?.n ?? 0) === 0) ? "admin" : "user";
   const id = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO users (id, email, name, picture, role, last_login_at) VALUES (?, ?, ?, ?, ?, datetime('now'))")
     .bind(id, email, name, picture, role).run();
