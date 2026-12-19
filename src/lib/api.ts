@@ -1,0 +1,30 @@
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && !(init.body instanceof FormData) && !headers.has("content-type")) headers.set("content-type", "application/json");
+  const res = await fetch(`/api${path}`, { ...init, headers, credentials: "same-origin" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, (data as { error?: string }).error ?? `Request failed (${res.status}).`);
+  return data as T;
+}
+
+export type Role = "admin" | "user";
+export interface User { id: string; email: string; name: string; picture: string | null; role: Role }
+
+export interface EventRow {
+  id: string;
+  source: "camera" | "image" | "video";
+  required_ppe: string[];
+  missing_ppe: string[];
+  people_total: number;
+  people_red: number;
+  image_url: string | null;
+  reviewed: number;
+  sent_to_training: number;
+  created_at: string;
+  user_name: string;
+  user_email: string;
+}
