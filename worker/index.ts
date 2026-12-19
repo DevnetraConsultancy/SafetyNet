@@ -308,7 +308,7 @@ app.post("/models", requireUser, requireAdmin, async (c) => {
     "INSERT INTO models (id, name, config, map50_95, map50, size_bytes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
   ).bind(id, name, JSON.stringify(cfg), typeof m.map50_95 === "number" ? m.map50_95 : null,
     typeof m.map50 === "number" ? m.map50 : null, Number(body.size) || null, c.get("user").id).run();
-  return c.json({ id, uploadId: upload.uploadId, partSize: 50 * 1024 * 1024 }, 201);
+  return c.json({ id, uploadId: upload.uploadId, partSize: 10 * 1024 * 1024 }, 201);
 });
 
 app.put("/models/:id/parts/:n", requireUser, requireAdmin, async (c) => {

@@ -275,14 +275,24 @@ function ModelsTab({ models, reload, setError }: { models: ModelRow[]; reload: (
       });
       const parts: { partNumber: number; etag: string }[] = [];
       const total = Math.ceil(onnx.byteLength / start.partSize);
+      const mb = (b: number) => Math.round(b / 1048576);
       for (let n = 1; n <= total; n++) {
-        setProgress(`Uploading model: part ${n} of ${total}…`);
-        const chunk = onnx.subarray((n - 1) * start.partSize, Math.min(n * start.partSize, onnx.byteLength));
-        const part = await api<{ partNumber: number; etag: string }>(
-          `/models/${start.id}/parts/${n}?uploadId=${encodeURIComponent(start.uploadId)}`,
-          { method: "PUT", body: new Blob([chunk as BlobPart]), headers: { "content-type": "application/octet-stream" } },
-        );
-        parts.push(part);
+        const from = (n - 1) * start.partSize;
+        const chunk = onnx.subarray(from, Math.min(n * start.partSize, onnx.byteLength));
+        setProgress(`Uploading model: ${mb(from)} of ${mb(onnx.byteLength)} MB (${Math.round((from / onnx.byteLength) * 100)}%)…`);
+        // A part that fails on a weak connection is sent again, up to 3 tries.
+        for (let attempt = 1; ; attempt++) {
+          try {
+            parts.push(await api<{ partNumber: number; etag: string }>(
+              `/models/${start.id}/parts/${n}?uploadId=${encodeURIComponent(start.uploadId)}`,
+              { method: "PUT", body: new Blob([chunk as BlobPart]), headers: { "content-type": "application/octet-stream" } },
+            ));
+            break;
+          } catch (err) {
+            if (attempt >= 3) throw new Error(`Upload stopped at ${mb(from)} MB: ${(err as Error).message} Check the internet connection and upload again.`);
+            await new Promise((r) => setTimeout(r, 2000 * attempt));
+          }
+        }
       }
       setProgress("Finishing…");
       await api(`/models/${start.id}/complete`, { method: "POST", body: JSON.stringify({ uploadId: start.uploadId, parts }) });
