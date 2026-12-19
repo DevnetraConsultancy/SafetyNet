@@ -1,37 +1,407 @@
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { unzipSync, zipSync, strToU8, strFromU8 } from "fflate";
+import { Annotator, classLabel, type Ann } from "../components/Annotator";
+import { api } from "../lib/api";
+import { resetEngine } from "../lib/detector";
+
+interface LabImage { id: string; url: string; width: number; height: number; source: "upload" | "event"; annotations: Ann[]; status: "new" | "labeled"; created_at: string }
+interface ModelRow {
+  id: string; name: string; map50_95: number | null; map50: number | null; size_bytes: number | null;
+  status: "uploading" | "ready"; active: boolean; created_at: string; activated_at: string | null;
+  config: { classes: string[]; inputSize: number; metrics?: { per_class?: Record<string, number>; test_images?: number }; previous?: { map50_95: number; map50: number } | null };
+}
+
+const COLAB_URL = "https://colab.research.google.com/github/DevnetraConsultancy/SafetyNet/blob/main/notebooks/SafetyNet_Train_PPE_Model.ipynb";
+const pct = (v: number | null | undefined) => (v == null ? "–" : `${(v * 100).toFixed(1)}%`);
+const mb = (b: number | null) => (b == null ? "–" : `${(b / 1024 / 1024).toFixed(0)} MB`);
+const day = (s: string) => new Date(s.replace(" ", "T") + "Z").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+function imageSize(file: File): Promise<{ w: number; h: number }> {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { res({ w: img.naturalWidth, h: img.naturalHeight }); URL.revokeObjectURL(url); };
+    img.onerror = () => { rej(new Error(`${file.name} is not a readable image.`)); URL.revokeObjectURL(url); };
+    img.src = url;
+  });
+}
+
+function download(data: Uint8Array, name: string) {
+  const url = URL.createObjectURL(new Blob([data as BlobPart], { type: "application/zip" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+type Tab = "images" | "models" | "export";
+
 export default function Lab() {
+  const [tab, setTab] = useState<Tab>("images");
+  const [images, setImages] = useState<LabImage[] | null>(null);
+  const [classes, setClasses] = useState<string[]>([]);
+  const [models, setModels] = useState<ModelRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function loadImages() {
+    const r = await api<{ images: LabImage[]; classes: string[] }>("/lab/images");
+    setImages(r.images);
+    setClasses(r.classes);
+  }
+  async function loadModels() {
+    const r = await api<{ models: ModelRow[] }>("/models");
+    setModels(r.models);
+  }
+  useEffect(() => {
+    Promise.all([loadImages(), loadModels()]).catch((e: Error) => setError(e.message));
+  }, []);
+
+  const labeled = images?.filter((i) => i.status === "labeled").length ?? 0;
+
   return (
     <>
       <div className="page-head">
         <div>
           <h1>Training Lab</h1>
-          <p>Active-learning workflow for improving the detection model with site-specific images. Available in phase 4.</p>
+          <p>Improve the detection model with your own site images: annotate, export, retrain in Google Colab, then deploy the better model.</p>
         </div>
-        <span className="badge-soon">Coming in phase 4</span>
       </div>
-      <div className="lab">
-        <section className="panel">
-          <h2>Active-learning cycle</h2>
-          <p className="panel__hint">Each cycle adapts the model to your sites and conditions.</p>
-          <ol className="loop">
-            <li><div><b>Collect hard samples</b><p>Upload images the model handles poorly: low light, distant or occluded workers. Violations added to the training set appear here.</p></div></li>
-            <li><div><b>Annotate with pre-labels</b><p>The current model proposes bounding boxes; an administrator corrects, adds or removes them.</p></div></li>
-            <li><div><b>Export the dataset</b><p>Images and annotations are exported in COCO format for training.</p></div></li>
-            <li><div><b>Fine-tune on GPU</b><p>A Google Colab notebook applies data augmentation (flip, brightness, blur, rotation) and fine-tunes RF-DETR.</p></div></li>
-            <li><div><b>Evaluate and promote</b><p>Both models are scored (mAP) on the same validation set. The new model is deployed only if it outperforms the current one.</p></div></li>
-          </ol>
-        </section>
-        <section className="panel">
-          <h2>Current model</h2>
-          <p className="panel__hint">The model currently serving Live monitoring.</p>
+
+      <div className="seg lab-tabs" role="tablist" aria-label="Training Lab sections">
+        <button role="tab" aria-selected={tab === "images"} aria-pressed={tab === "images"} onClick={() => setTab("images")}>
+          Images <span className="count num">{images?.length ?? 0}</span>
+        </button>
+        <button role="tab" aria-selected={tab === "export"} aria-pressed={tab === "export"} onClick={() => setTab("export")}>
+          Export and train
+        </button>
+        <button role="tab" aria-selected={tab === "models"} aria-pressed={tab === "models"} onClick={() => setTab("models")}>
+          Models <span className="count num">{models?.length ?? 0}</span>
+        </button>
+      </div>
+
+      {error && <div className="notice notice--error" role="alert" style={{ margin: "14px 0" }}>{error}</div>}
+
+      {tab === "images" && images && <ImagesTab images={images} classes={classes} reload={loadImages} setError={setError} />}
+      {tab === "export" && images && <ExportTab images={images} labeled={labeled} />}
+      {tab === "models" && models && <ModelsTab models={models} reload={loadModels} setError={setError} />}
+    </>
+  );
+}
+
+// ---------------- Images ----------------
+
+function ImagesTab({ images, classes, reload, setError }: { images: LabImage[]; classes: string[]; reload: () => Promise<void>; setError: (s: string | null) => void }) {
+  const [uploading, setUploading] = useState<{ done: number; total: number } | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
+  const [filter, setFilter] = useState<"all" | "new" | "labeled">("all");
+  const list = useMemo(() => images.filter((i) => filter === "all" || i.status === filter), [images, filter]);
+
+  async function onFiles(e: ChangeEvent<HTMLInputElement>) {
+    const files = [...(e.target.files ?? [])];
+    e.target.value = "";
+    if (!files.length) return;
+    setError(null);
+    setUploading({ done: 0, total: files.length });
+    const failed: string[] = [];
+    for (const [n, f] of files.entries()) {
+      try {
+        const { w, h } = await imageSize(f);
+        const fd = new FormData();
+        fd.set("image", f);
+        fd.set("width", String(w));
+        fd.set("height", String(h));
+        await api("/lab/images", { method: "POST", body: fd });
+      } catch (err) {
+        failed.push(`${f.name}: ${(err as Error).message}`);
+      }
+      setUploading({ done: n + 1, total: files.length });
+    }
+    setUploading(null);
+    if (failed.length) setError(`${failed.length} file(s) were not uploaded. ${failed.slice(0, 3).join(" ")}`);
+    await reload();
+  }
+
+  async function remove(id: string) {
+    await api(`/lab/images/${id}`, { method: "DELETE" });
+    await reload();
+  }
+
+  const current = open !== null ? list[open] : null;
+
+  return (
+    <section className="lab-section">
+      <div className="lab-toolbar">
+        <label className="btn btn--primary">
+          {uploading ? `Uploading ${uploading.done} of ${uploading.total}…` : "Upload images"}
+          <input type="file" className="sr-only" accept="image/jpeg,image/png,image/webp" multiple onChange={onFiles} disabled={!!uploading} />
+        </label>
+        <div className="seg seg--sm" role="group" aria-label="Filter">
+          {(["all", "new", "labeled"] as const).map((f) => (
+            <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>
+              {f === "all" ? "All" : f === "new" ? "To annotate" : "Annotated"}
+            </button>
+          ))}
+        </div>
+        <p className="panel__hint" style={{ margin: 0 }}>Add images the model gets wrong: low light, distance, partial view. Violations sent from the log appear here too.</p>
+      </div>
+
+      {list.length === 0 ? (
+        <div className="table-wrap"><div className="empty">
+          <h2>{images.length ? "Nothing in this filter" : "No training images yet"}</h2>
+          <p>Upload site images, or use "Add to training set" in the Violation log.</p>
+        </div></div>
+      ) : (
+        <ul className="lab-grid">
+          {list.map((im, i) => (
+            <li key={im.id} className="lab-card">
+              <button className="lab-card__img" onClick={() => setOpen(i)} aria-label="Annotate image">
+                <img src={im.url} alt="" loading="lazy" />
+              </button>
+              <div className="lab-card__meta">
+                <span className={`status-chip ${im.status === "labeled" ? "is-done" : ""}`}>{im.status === "labeled" ? `${im.annotations.length} boxes` : "To annotate"}</span>
+                <span className="lab-card__src">{im.source === "event" ? "From violation" : "Upload"}</span>
+                <button className="link-btn" onClick={() => remove(im.id)} aria-label="Delete image">Delete</button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {current && open !== null && (
+        <Annotator
+          src={current.url} width={current.width} height={current.height} classes={classes} initial={current.annotations}
+          onClose={() => setOpen(null)}
+          onPrev={open > 0 ? () => setOpen(open - 1) : undefined}
+          onNext={open < list.length - 1 ? () => setOpen(open + 1) : undefined}
+          onSave={async (annotations) => { await api(`/lab/images/${current.id}`, { method: "PUT", body: JSON.stringify({ annotations }) }); await reload(); }}
+        />
+      )}
+    </section>
+  );
+}
+
+// ---------------- Export ----------------
+
+function ExportTab({ images, labeled }: { images: LabImage[]; labeled: number }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const counts = useMemo(() => {
+    const c: Record<string, number> = {};
+    for (const im of images) if (im.status === "labeled") for (const a of im.annotations) c[a.label] = (c[a.label] ?? 0) + 1;
+    return Object.entries(c).sort((a, b) => b[1] - a[1]);
+  }, [images]);
+
+  async function exportZip() {
+    const done = images.filter((i) => i.status === "labeled");
+    const files: Record<string, Uint8Array> = {};
+    const cats = [...new Set(done.flatMap((i) => i.annotations.map((a) => a.label)))].sort();
+    const catId = Object.fromEntries(cats.map((c, i) => [c, i]));
+    const coco = { images: [] as object[], annotations: [] as object[], categories: cats.map((c, i) => ({ id: i, name: c, supercategory: "ppe" })) };
+    let aid = 1;
+    for (const [n, im] of done.entries()) {
+      setBusy(`Packing image ${n + 1} of ${done.length}…`);
+      const res = await fetch(im.url, { credentials: "same-origin" });
+      const ext = (res.headers.get("content-type") ?? "image/jpeg").split("/")[1].replace("jpeg", "jpg");
+      const name = `${im.id}.${ext}`;
+      files[name] = new Uint8Array(await res.arrayBuffer());
+      coco.images.push({ id: n + 1, file_name: name, width: im.width, height: im.height });
+      for (const a of im.annotations) {
+        coco.annotations.push({ id: aid++, image_id: n + 1, category_id: catId[a.label], bbox: [a.x, a.y, a.w, a.h], area: a.w * a.h, iscrowd: 0 });
+      }
+    }
+    files["_annotations.coco.json"] = strToU8(JSON.stringify(coco));
+    setBusy("Compressing…");
+    const zip = zipSync(files, { level: 0 });
+    download(zip, `safetynet-lab-${new Date().toISOString().slice(0, 10)}.zip`);
+    setBusy(null);
+  }
+
+  return (
+    <section className="lab">
+      <div className="panel">
+        <h2>Export dataset</h2>
+        <p className="panel__hint">Annotated images and their boxes, in COCO format, ready for the training notebook.</p>
+        <div className="tally tally--2">
+          <div><b className="num">{labeled}</b><span>Annotated images</span></div>
+          <div><b className="num">{images.length - labeled}</b><span>Still to annotate</span></div>
+        </div>
+        {counts.length > 0 && (
+          <table className="mini-table">
+            <tbody>{counts.map(([c, n]) => <tr key={c}><th scope="row">{classLabel(c)}</th><td className="num">{n}</td></tr>)}</tbody>
+          </table>
+        )}
+        <button className="btn btn--primary" style={{ marginTop: 16 }} onClick={exportZip} disabled={!!busy || labeled === 0}>
+          {busy ?? "Download dataset (.zip)"}
+        </button>
+      </div>
+
+      <div className="panel">
+        <h2>Train in Google Colab</h2>
+        <p className="panel__hint">Free GPU training. The notebook merges public PPE datasets with your export.</p>
+        <ol className="loop">
+          <li><div><b>Open the notebook</b><p>Use the button below and sign in with Google. Choose Runtime → Change runtime type → T4 GPU.</p></div></li>
+          <li><div><b>Add your export</b><p>In step 4 of the notebook set <code>ADD_LAB_EXPORT = True</code> and select the zip you downloaded.</p></div></li>
+          <li><div><b>Run all</b><p>Runtime → Run all. Training takes about 1 to 2 hours. Augmentation (flip, brightness, blur, rotation) runs automatically.</p></div></li>
+          <li><div><b>Upload the result</b><p>The notebook downloads <code>safetynet-model.zip</code>. Upload it in the Models tab.</p></div></li>
+        </ol>
+        <a className="btn btn--ghost" href={COLAB_URL} target="_blank" rel="noreferrer" style={{ marginTop: 14 }}>Open notebook in Colab</a>
+      </div>
+    </section>
+  );
+}
+
+// ---------------- Models ----------------
+
+function ModelsTab({ models, reload, setError }: { models: ModelRow[]; reload: () => Promise<void>; setError: (s: string | null) => void }) {
+  const [progress, setProgress] = useState<string | null>(null);
+  const [compareId, setCompareId] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const active = models.find((m) => m.active) ?? null;
+  const candidate = models.find((m) => m.id === compareId) ?? models.find((m) => !m.active && m.status === "ready") ?? null;
+
+  async function upload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setError(null);
+    try {
+      setProgress("Reading package…");
+      const entries = unzipSync(new Uint8Array(await file.arrayBuffer()));
+      const cfgEntry = Object.keys(entries).find((k) => k.endsWith("config.json"));
+      const onnxEntry = Object.keys(entries).find((k) => k.endsWith(".onnx"));
+      if (!cfgEntry || !onnxEntry) throw new Error("The zip must contain config.json and model.onnx (from the training notebook).");
+      const config = JSON.parse(strFromU8(entries[cfgEntry]));
+      const onnx = entries[onnxEntry];
+      const start = await api<{ id: string; uploadId: string; partSize: number }>("/models", {
+        method: "POST", body: JSON.stringify({ name: config.name, config, size: onnx.byteLength }),
+      });
+      const parts: { partNumber: number; etag: string }[] = [];
+      const total = Math.ceil(onnx.byteLength / start.partSize);
+      for (let n = 1; n <= total; n++) {
+        setProgress(`Uploading model: part ${n} of ${total}…`);
+        const chunk = onnx.subarray((n - 1) * start.partSize, Math.min(n * start.partSize, onnx.byteLength));
+        const part = await api<{ partNumber: number; etag: string }>(
+          `/models/${start.id}/parts/${n}?uploadId=${encodeURIComponent(start.uploadId)}`,
+          { method: "PUT", body: new Blob([chunk as BlobPart]), headers: { "content-type": "application/octet-stream" } },
+        );
+        parts.push(part);
+      }
+      setProgress("Finishing…");
+      await api(`/models/${start.id}/complete`, { method: "POST", body: JSON.stringify({ uploadId: start.uploadId, parts }) });
+      setCompareId(start.id);
+      await reload();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setProgress(null);
+    }
+  }
+
+  async function activate(id: string) {
+    setError(null);
+    try {
+      await api(`/models/${id}/activate`, { method: "POST" });
+      resetEngine();
+      await reload();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  async function remove(id: string) {
+    setError(null);
+    try { await api(`/models/${id}`, { method: "DELETE" }); await reload(); }
+    catch (err) { setError((err as Error).message); }
+  }
+
+  async function downloadPackage(m: ModelRow) {
+    setProgress("Preparing download…");
+    try {
+      const [onnx, cfg] = await Promise.all(["model.onnx", "config.json"].map((f) =>
+        fetch(`/api/models/${m.id}/files/${f}`, { credentials: "same-origin" }).then((r) => r.arrayBuffer())));
+      download(zipSync({ "model.onnx": new Uint8Array(onnx), "config.json": new Uint8Array(cfg) }, { level: 0 }), "safetynet-current-model.zip");
+    } finally {
+      setProgress(null);
+    }
+  }
+
+  const better = (m: ModelRow) => !active || active.id === m.id || active.map50_95 == null || (m.map50_95 != null && m.map50_95 >= active.map50_95);
+
+  return (
+    <section className="lab-section">
+      <div className="lab-toolbar">
+        <button className="btn btn--primary" onClick={() => fileRef.current?.click()} disabled={!!progress}>{progress ?? "Upload model (.zip)"}</button>
+        <input ref={fileRef} type="file" accept=".zip,application/zip" className="sr-only" onChange={upload} />
+        <p className="panel__hint" style={{ margin: 0 }}>A new model can be deployed only if its mAP on the test set is at least that of the active model.</p>
+      </div>
+
+      {active && candidate && candidate.id !== active.id && <Compare current={active} next={candidate} />}
+
+      {models.length === 0 ? (
+        <div className="table-wrap"><div className="empty">
+          <h2>No trained models yet</h2>
+          <p>Live monitoring uses the person-only baseline until a PPE model is uploaded and deployed here.</p>
+        </div></div>
+      ) : (
+        <div className="table-wrap">
           <table>
+            <thead><tr><th>Model</th><th>mAP@0.50:0.95</th><th>mAP@0.50</th><th>Input</th><th>Size</th><th>Uploaded</th><th>Status</th><th /></tr></thead>
             <tbody>
-              <tr><th scope="row">Model</th><td>Person detector (COCO-SSD)</td></tr>
-              <tr><th scope="row">PPE detection</th><td>Not yet. Arrives with the trained RF-DETR model in phase 3.</td></tr>
-              <tr><th scope="row">Training images</th><td className="num">0</td></tr>
+              {models.map((m) => (
+                <tr key={m.id} className={m.active ? "row-active" : ""}>
+                  <td><button className="link-btn" onClick={() => setCompareId(m.id)}>{m.name}</button></td>
+                  <td className="num"><b>{pct(m.map50_95)}</b></td>
+                  <td className="num">{pct(m.map50)}</td>
+                  <td className="num">{m.config.inputSize}px</td>
+                  <td className="num">{mb(m.size_bytes)}</td>
+                  <td className="num">{day(m.created_at)}</td>
+                  <td>{m.active ? <span className="status-chip is-live">Deployed</span> : m.status === "uploading" ? <span className="status-chip">Upload incomplete</span> : <span className="status-chip">Ready</span>}</td>
+                  <td>
+                    <div className="row-actions">
+                      {!m.active && m.status === "ready" && (
+                        <button className="btn btn--primary btn--sm" onClick={() => activate(m.id)} disabled={!better(m)}
+                          title={better(m) ? "Use this model in Live monitoring" : "Lower mAP than the deployed model"}>
+                          Deploy
+                        </button>
+                      )}
+                      {m.status === "ready" && <button className="btn btn--ghost btn--sm" onClick={() => downloadPackage(m)} disabled={!!progress}>Download</button>}
+                      {!m.active && <button className="link-btn" onClick={() => remove(m.id)}>Delete</button>}
+                    </div>
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
-        </section>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Compare({ current, next }: { current: ModelRow; next: ModelRow }) {
+  const classes = [...new Set([...Object.keys(current.config.metrics?.per_class ?? {}), ...Object.keys(next.config.metrics?.per_class ?? {})])];
+  const win = next.map50_95 != null && current.map50_95 != null && next.map50_95 >= current.map50_95;
+  const row = (label: string, a?: number | null, b?: number | null) => (
+    <tr key={label}>
+      <th scope="row">{label}</th>
+      <td className="num">{pct(a)}</td>
+      <td className="num">{pct(b)}</td>
+      <td className="num">{a != null && b != null ? <span className={b >= a ? "delta-up" : "delta-down"}>{b >= a ? "+" : ""}{((b - a) * 100).toFixed(1)}</span> : "–"}</td>
+    </tr>
+  );
+  return (
+    <div className="panel compare">
+      <div className="compare__head">
+        <h2>Deployed vs candidate</h2>
+        <span className={`status-chip ${win ? "is-live" : "is-stop"}`}>{win ? "Candidate is better" : "Deployed model is better"}</span>
       </div>
-    </>
+      <p className="panel__hint">Scored on each model's own test set. For a strict comparison, score both in the notebook (step 7) on the same images.</p>
+      <table className="mini-table compare__table">
+        <thead><tr><th /><th>{current.name}</th><th>{next.name}</th><th>Change (pts)</th></tr></thead>
+        <tbody>
+          {row("mAP@0.50:0.95", current.map50_95, next.map50_95)}
+          {row("mAP@0.50", current.map50, next.map50)}
+          {classes.map((c) => row(classLabel(c), current.config.metrics?.per_class?.[c], next.config.metrics?.per_class?.[c]))}
+        </tbody>
+      </table>
+    </div>
   );
 }

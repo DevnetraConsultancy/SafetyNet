@@ -9,14 +9,14 @@
     "run_worker_first": ["/api/*"]
   },
   "d1_databases": [
-    { "binding": "DB", "database_name": "safetynet", "database_id": "REPLACE_AFTER_wrangler_d1_create", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "safetynet", "database_id": "706ab9c1-c9a6-496b-997d-30cb18fccbd5", "migrations_dir": "migrations" }
   ],
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "safetynet-media" }],
   "vars": {
     // Comma-separated Google emails that become Admin on first login.
     "ADMIN_EMAILS": "",
     // Paste the Google OAuth Web Client ID here (Phase 5).
-    "GOOGLE_CLIENT_ID": "",
+    "GOOGLE_CLIENT_ID": "802399043223-4akltujq9ooghaidab3rfbg9fesf1dh6.apps.googleusercontent.com",
     // "true" only for local testing: shows a "Demo sign-in" button. Must be "false" in production.
     "DEV_LOGIN": "false"
   }
