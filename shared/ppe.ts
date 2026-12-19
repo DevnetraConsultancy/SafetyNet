@@ -5,17 +5,16 @@ export type PpeId = "helmet" | "vest" | "shoes" | "gloves" | "goggles" | "mask";
 export interface PpeItem {
   id: PpeId;
   label: string;      // shown to users
-  bn: string;         // Bengali name
   zone: "head" | "torso" | "hands" | "feet" | "face";
 }
 
 export const PPE_ITEMS: PpeItem[] = [
-  { id: "helmet", label: "Safety helmet", bn: "সেফটি হেলমেট", zone: "head" },
-  { id: "vest", label: "High-visibility vest", bn: "হাই-ভিজিবিলিটি ভেস্ট", zone: "torso" },
-  { id: "shoes", label: "Safety footwear", bn: "সেফটি জুতো", zone: "feet" },
-  { id: "gloves", label: "Protective gloves", bn: "সুরক্ষা গ্লাভস", zone: "hands" },
-  { id: "goggles", label: "Eye protection", bn: "সেফটি গগলস", zone: "face" },
-  { id: "mask", label: "Face mask", bn: "ফেস মাস্ক", zone: "face" },
+  { id: "helmet", label: "Safety helmet", zone: "head" },
+  { id: "vest", label: "High-visibility vest", zone: "torso" },
+  { id: "shoes", label: "Safety footwear", zone: "feet" },
+  { id: "gloves", label: "Protective gloves", zone: "hands" },
+  { id: "goggles", label: "Eye protection", zone: "face" },
+  { id: "mask", label: "Face mask", zone: "face" },
 ];
 
 export const PPE_BY_ID = Object.fromEntries(PPE_ITEMS.map((p) => [p.id, p])) as Record<PpeId, PpeItem>;
