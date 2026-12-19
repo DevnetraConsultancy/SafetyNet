@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { unzipSync, zipSync, strToU8, strFromU8 } from "fflate";
 import { Annotator, classLabel, type Ann } from "../components/Annotator";
-import { api } from "../lib/api";
+import { api, NETWORK_ERROR } from "../lib/api";
 import { resetEngine } from "../lib/detector";
 
 interface LabImage { id: string; url: string; width: number; height: number; source: "upload" | "event"; annotations: Ann[]; status: "new" | "labeled"; created_at: string }
@@ -183,6 +183,7 @@ function ImagesTab({ images, classes, reload, setError }: { images: LabImage[]; 
 
 function ExportTab({ images, labeled }: { images: LabImage[]; labeled: number }) {
   const [busy, setBusy] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
     for (const im of images) if (im.status === "labeled") for (const a of im.annotations) c[a.label] = (c[a.label] ?? 0) + 1;
@@ -196,9 +197,12 @@ function ExportTab({ images, labeled }: { images: LabImage[]; labeled: number })
     const catId = Object.fromEntries(cats.map((c, i) => [c, i]));
     const coco = { images: [] as object[], annotations: [] as object[], categories: cats.map((c, i) => ({ id: i, name: c, supercategory: "ppe" })) };
     let aid = 1;
+    setExportError(null);
+    try {
     for (const [n, im] of done.entries()) {
       setBusy(`Packing image ${n + 1} of ${done.length}…`);
-      const res = await fetch(im.url, { credentials: "same-origin" });
+      const res = await fetch(im.url, { credentials: "same-origin" }).catch(() => { throw new Error(NETWORK_ERROR); });
+      if (!res.ok) throw new Error(`Could not read image ${n + 1} (error ${res.status}).`);
       const ext = (res.headers.get("content-type") ?? "image/jpeg").split("/")[1].replace("jpeg", "jpg");
       const name = `${im.id}.${ext}`;
       files[name] = new Uint8Array(await res.arrayBuffer());
@@ -211,7 +215,11 @@ function ExportTab({ images, labeled }: { images: LabImage[]; labeled: number })
     setBusy("Compressing…");
     const zip = zipSync(files, { level: 0 });
     download(zip, `safetynet-lab-${new Date().toISOString().slice(0, 10)}.zip`);
-    setBusy(null);
+    } catch (err) {
+      setExportError(`Export failed. ${(err as Error).message}`);
+    } finally {
+      setBusy(null);
+    }
   }
 
   return (
@@ -231,6 +239,7 @@ function ExportTab({ images, labeled }: { images: LabImage[]; labeled: number })
         <button className="btn btn--primary" style={{ marginTop: 16 }} onClick={exportZip} disabled={!!busy || labeled === 0}>
           {busy ?? "Download dataset (.zip)"}
         </button>
+        {exportError && <div className="notice notice--error" role="alert" style={{ marginTop: 12 }}>{exportError}</div>}
       </div>
 
       <div className="panel">
@@ -252,6 +261,7 @@ function ExportTab({ images, labeled }: { images: LabImage[]; labeled: number })
 
 function ModelsTab({ models, reload, setError }: { models: ModelRow[]; reload: () => Promise<void>; setError: (s: string | null) => void }) {
   const [progress, setProgress] = useState<string | null>(null);
+  const [bar, setBar] = useState<{ loaded: number; total: number } | null>(null);
   const [compareId, setCompareId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const active = models.find((m) => m.active) ?? null;
@@ -262,6 +272,7 @@ function ModelsTab({ models, reload, setError }: { models: ModelRow[]; reload: (
     e.target.value = "";
     if (!file) return;
     setError(null);
+    let started = false;
     try {
       setProgress("Reading package…");
       const entries = unzipSync(new Uint8Array(await file.arrayBuffer()));
@@ -270,38 +281,48 @@ function ModelsTab({ models, reload, setError }: { models: ModelRow[]; reload: (
       if (!cfgEntry || !onnxEntry) throw new Error("The zip must contain config.json and model.onnx (from the training notebook).");
       const config = JSON.parse(strFromU8(entries[cfgEntry]));
       const onnx = entries[onnxEntry];
+      setProgress("Starting upload…");
       const start = await api<{ id: string; uploadId: string; partSize: number }>("/models", {
         method: "POST", body: JSON.stringify({ name: config.name, config, size: onnx.byteLength }),
       });
-      const parts: { partNumber: number; etag: string }[] = [];
+      started = true;
       const total = Math.ceil(onnx.byteLength / start.partSize);
-      const mb = (b: number) => Math.round(b / 1048576);
-      for (let n = 1; n <= total; n++) {
-        const from = (n - 1) * start.partSize;
-        const chunk = onnx.subarray(from, Math.min(n * start.partSize, onnx.byteLength));
-        setProgress(`Uploading model: ${mb(from)} of ${mb(onnx.byteLength)} MB (${Math.round((from / onnx.byteLength) * 100)}%)…`);
-        // A part that fails on a weak connection is sent again, up to 3 tries.
-        for (let attempt = 1; ; attempt++) {
-          try {
-            parts.push(await api<{ partNumber: number; etag: string }>(
-              `/models/${start.id}/parts/${n}?uploadId=${encodeURIComponent(start.uploadId)}`,
-              { method: "PUT", body: new Blob([chunk as BlobPart]), headers: { "content-type": "application/octet-stream" } },
-            ));
-            break;
-          } catch (err) {
-            if (attempt >= 3) throw new Error(`Upload stopped at ${mb(from)} MB: ${(err as Error).message} Check the internet connection and upload again.`);
-            await new Promise((r) => setTimeout(r, 2000 * attempt));
+      const sent = new Array<number>(total + 1).fill(0);
+      const report = () => setBar({ loaded: sent.reduce((a, b) => a + b, 0), total: onnx.byteLength });
+      report();
+      setProgress("Uploading…");
+      const parts: { partNumber: number; etag: string }[] = [];
+      let next = 1;
+      // Three parts travel at once; a part that fails is sent again up to 3 times.
+      const worker = async () => {
+        while (next <= total) {
+          const n = next++;
+          const chunk = onnx.subarray((n - 1) * start.partSize, Math.min(n * start.partSize, onnx.byteLength));
+          for (let attempt = 1; ; attempt++) {
+            try {
+              parts.push(await putPart(`/api/models/${start.id}/parts/${n}?uploadId=${encodeURIComponent(start.uploadId)}`, chunk,
+                (loaded) => { sent[n] = loaded; report(); }));
+              break;
+            } catch (err) {
+              sent[n] = 0; report();
+              if (attempt >= 3) throw err;
+              await new Promise((r) => setTimeout(r, 2000 * attempt));
+            }
           }
         }
-      }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      parts.sort((a, b) => a.partNumber - b.partNumber);
       setProgress("Finishing…");
       await api(`/models/${start.id}/complete`, { method: "POST", body: JSON.stringify({ uploadId: start.uploadId, parts }) });
       setCompareId(start.id);
-      await reload();
     } catch (err) {
-      setError((err as Error).message);
+      setError(`Model upload failed. ${(err as Error).message}` +
+        (started ? ' Delete the "Upload incomplete" row below, then upload the zip again.' : ""));
     } finally {
       setProgress(null);
+      setBar(null);
+      await reload().catch(() => {});
     }
   }
 
@@ -325,9 +346,14 @@ function ModelsTab({ models, reload, setError }: { models: ModelRow[]; reload: (
   async function downloadPackage(m: ModelRow) {
     setProgress("Preparing download…");
     try {
-      const [onnx, cfg] = await Promise.all(["model.onnx", "config.json"].map((f) =>
-        fetch(`/api/models/${m.id}/files/${f}`, { credentials: "same-origin" }).then((r) => r.arrayBuffer())));
+      const [onnx, cfg] = await Promise.all(["model.onnx", "config.json"].map(async (f) => {
+        const r = await fetch(`/api/models/${m.id}/files/${f}`, { credentials: "same-origin" }).catch(() => { throw new Error(NETWORK_ERROR); });
+        if (!r.ok) throw new Error(`Could not download ${f} (error ${r.status}).`);
+        return r.arrayBuffer();
+      }));
       download(zipSync({ "model.onnx": new Uint8Array(onnx), "config.json": new Uint8Array(cfg) }, { level: 0 }), "safetynet-current-model.zip");
+    } catch (err) {
+      setError((err as Error).message);
     } finally {
       setProgress(null);
     }
@@ -342,6 +368,19 @@ function ModelsTab({ models, reload, setError }: { models: ModelRow[]; reload: (
         <input ref={fileRef} type="file" accept=".zip,application/zip" className="sr-only" onChange={upload} />
         <p className="panel__hint" style={{ margin: 0 }}>A new model can be deployed only if its mAP on the test set is at least that of the active model.</p>
       </div>
+
+      {bar && (
+        <div className="upload-progress" role="status" aria-live="polite">
+          <div className="upload-progress__row">
+            <b>Uploading model: {Math.floor((bar.loaded / bar.total) * 100)}%</b>
+            <span className="num">{(bar.loaded / 1048576).toFixed(0)} of {(bar.total / 1048576).toFixed(0)} MB</span>
+          </div>
+          <div className="upload-progress__track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor((bar.loaded / bar.total) * 100)}>
+            <div className="upload-progress__fill" style={{ width: `${(bar.loaded / bar.total) * 100}%` }} />
+          </div>
+          <p className="panel__hint" style={{ margin: 0 }}>Keep this page open until the upload finishes.</p>
+        </div>
+      )}
 
       {active && candidate && candidate.id !== active.id && <Compare current={active} next={candidate} />}
 
@@ -414,4 +453,25 @@ function Compare({ current, next }: { current: ModelRow; next: ModelRow }) {
       </table>
     </div>
   );
+}
+
+/** PUT one upload part with byte-level progress (fetch cannot report upload progress). */
+function putPart(url: string, body: Uint8Array, onProgress: (loaded: number) => void): Promise<{ partNumber: number; etag: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader("content-type", "application/octet-stream");
+    xhr.timeout = 10 * 60 * 1000;
+    xhr.upload.onprogress = (e) => onProgress(e.loaded);
+    xhr.onload = () => {
+      let data: { error?: string } = {};
+      try { data = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+      if (xhr.status >= 200 && xhr.status < 300) { onProgress(body.byteLength); resolve(data as { partNumber: number; etag: string }); }
+      else reject(new Error(data.error ?? `The server answered with error ${xhr.status}.`));
+    };
+    xhr.onerror = () => reject(new Error(NETWORK_ERROR));
+    xhr.ontimeout = () => reject(new Error("The upload took too long. Check your internet connection and try again."));
+    xhr.send(new Blob([body as BlobPart]));
+  });
 }

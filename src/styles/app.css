@@ -359,3 +359,10 @@ code { font-size: .9em; background: #F1F1EC; padding: 1px 5px; border-radius: 3p
 .annotator__list button.is-sel { border-color: var(--ink); background: #FFF4C7; }
 .swatch { width: 12px; height: 12px; border-radius: 2px; flex: none; }
 @media (max-width: 900px) { .annotator__body { grid-template-columns: 1fr; grid-template-rows: 1fr auto; } .annotator__side { max-height: 40vh; } }
+
+/* Model upload progress */
+.upload-progress { display: grid; gap: 8px; margin: 14px 0; padding: 16px 18px; background: #fff; border: 1px solid var(--line, #DEDCD3); border-left: 4px solid var(--yellow); border-radius: 8px; }
+.upload-progress__row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 15px; }
+.upload-progress__track { height: 10px; background: #ECEAE2; border-radius: 99px; overflow: hidden; }
+.upload-progress__fill { height: 100%; background: var(--ink); border-radius: 99px; transition: width .2s linear; }
+@media (prefers-reduced-motion: reduce) { .upload-progress__fill { transition: none; } }
