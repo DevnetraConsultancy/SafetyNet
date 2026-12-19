@@ -125,6 +125,13 @@ import subprocess, sys
 !unzip -q -o /content/cppe.zip -d /content/sources/
 SOURCES = ["--construction-ppe", "/content/sources/construction-ppe"]
 
+def run(cmd):
+    # Run a helper script and show its output live in this cell (plain subprocess output stays hidden in Colab).
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    for line in p.stdout:
+        print(line, end="", flush=True)
+    return p.wait()
+
 def kaggle(slug):
     import kagglehub
     try:
@@ -140,9 +147,9 @@ if USE_SH17 and (p := kaggle("mugheesahmad/sh17-dataset-for-ppe-detection")):
 if USE_HARDHAT and (p := kaggle("andrewmvd/hard-hat-detection")):
     SOURCES += ["--voc", p]; print("Added Hard Hat Workers from", p)
 if USE_COCO_PHONES:
-    r = subprocess.run([sys.executable, "fetch_coco_phones.py", "--out", "/content/sources/coco/phones",
+    r = run([sys.executable, "-u", "fetch_coco_phones.py", "--out", "/content/sources/coco/phones",
                         "--max-images", str(COCO_PHONE_IMAGES)])
-    if r.returncode == 0:
+    if r == 0:
         SOURCES += ["--coco", "/content/sources/coco/phones"]
     else:
         print("⚠️ COCO phone photos could not be downloaded. Training goes on without them; the model will not learn mobile phones.")
@@ -175,7 +182,8 @@ if ADD_LAB_EXPORT:
     md("## 5. Merge into one dataset\n\nLarge photos are shrunk to 1,280 px on every CPU core. With about 17,000 photos this takes 5 to 15 minutes; progress prints every 500 photos. The GPU is idle until step 6, so a Colab warning about an unused GPU here is normal."),
     code("""
 import subprocess, sys
-subprocess.run([sys.executable, "prepare_dataset.py", "--out", "/content/dataset", *SOURCES], check=True)
+if run([sys.executable, "-u", "prepare_dataset.py", "--out", "/content/dataset", *SOURCES]) != 0:
+    raise SystemExit("❌ The merge stopped with an error. Read the last lines above.")
 """),
     md("## 6. Train\n\nAugmentation makes extra versions of each photo during training: mirrored, darker or brighter, slightly blurred, slightly rotated. This helps the model handle night shifts, shaky cameras and odd angles."),
     code("""
