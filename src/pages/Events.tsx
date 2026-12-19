@@ -1,0 +1,102 @@
+import { useEffect, useState } from "react";
+import { PPE_BY_ID, type PpeId } from "../../shared/ppe";
+import { PpeSign } from "../components/PpeSign";
+import { api, type EventRow } from "../lib/api";
+import { useAuth } from "../lib/auth";
+
+interface Stats { total: number; today: number; byItem: Record<string, number> }
+
+function when(iso: string) {
+  const d = new Date(iso.replace(" ", "T") + "Z");
+  return d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+export default function Events() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
+  const [events, setEvents] = useState<EventRow[] | null>(null);
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    Promise.all([api<{ events: EventRow[] }>("/events"), api<Stats>("/events/stats")])
+      .then(([e, s]) => { setEvents(e.events); setStats(s); })
+      .catch((e: Error) => setError(e.message));
+  }, []);
+
+  async function mark(id: string, patch: { sentToTraining: boolean }) {
+    await api(`/events/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+    setEvents((list) => list?.map((e) => e.id === id ? {
+      ...e,
+      sent_to_training: Number(patch.sentToTraining),
+    } : e) ?? null);
+  }
+
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1>Violation log</h1>
+          <p>{isAdmin ? "All non-compliance events across the organisation, with snapshot evidence." : "Non-compliance events recorded from your sessions, with snapshot evidence."}</p>
+        </div>
+      </div>
+
+      {stats && (
+        <div className="stats">
+          <div className="stat"><b className="num">{stats.today}</b><span>Violations today</span></div>
+          <div className="stat"><b className="num">{stats.total}</b><span>Total violations</span></div>
+        </div>
+      )}
+
+      {error && <div className="notice notice--error" role="alert">{error}</div>}
+
+      {events && events.length === 0 && (
+        <div className="table-wrap">
+          <div className="empty">
+            <h2>No violations recorded</h2>
+            <p>When Live monitoring flags a worker as non-compliant, the event is recorded here with a timestamped snapshot.</p>
+          </div>
+        </div>
+      )}
+
+      {events && events.length > 0 && (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Snapshot</th><th>Timestamp</th><th>Missing PPE</th><th>Non-compliant</th><th>Source</th>
+                {isAdmin && <th>Recorded by</th>}
+                {isAdmin && <th>Training data</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {events.map((e) => (
+                <tr key={e.id}>
+                  <td>{e.image_url ? <a href={e.image_url} target="_blank" rel="noreferrer"><img className="thumb" src={e.image_url} alt="Violation snapshot" loading="lazy" /></a> : <span className="thumb" />}</td>
+                  <td className="num">{when(e.created_at)}</td>
+                  <td>
+                    <div className="missing-list">
+                      {e.missing_ppe.map((m) => (
+                        <span key={m} title={PPE_BY_ID[m as PpeId]?.label}><PpeSign id={m as PpeId} size={28} tone="stop" /></span>
+                      ))}
+                    </div>
+                  </td>
+                  <td className="num">{e.people_red} of {e.people_total}</td>
+                  <td style={{ textTransform: "capitalize" }}>{e.source}</td>
+                  {isAdmin && <td>{e.user_name}</td>}
+                  {isAdmin && (
+                    <td>
+                      <button className="btn btn--ghost btn--sm" onClick={() => mark(e.id, { sentToTraining: !e.sent_to_training })}>
+                        {e.sent_to_training ? "Queued for training" : "Add to training set"}
+                      </button>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}

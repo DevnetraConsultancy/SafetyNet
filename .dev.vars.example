@@ -1,0 +1,4 @@
+# Copy this file to .dev.vars for local testing.
+SESSION_SECRET=change-me-to-a-long-random-string
+DEV_LOGIN=true
+ADMIN_EMAILS=admin@example.com
