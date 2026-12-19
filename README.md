@@ -51,4 +51,4 @@ See [docs/GO-LIVE.md](docs/GO-LIVE.md).
 | User | Live monitoring, own violation log |
 | Administrator | Everything a user can, plus all violations, user management, Training Lab |
 
-The first person to sign in on a new install becomes an administrator.
+Administrators are the Google accounts in `ADMIN_EMAILS` (`wrangler.jsonc`). If that list is empty, the first person to sign in becomes administrator.
