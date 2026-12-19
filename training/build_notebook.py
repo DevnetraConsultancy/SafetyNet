@@ -16,6 +16,7 @@ def code(text):
 
 prep = (HERE / "prepare_dataset.py").read_text()
 evalsrc = (HERE / "evaluate_onnx.py").read_text()
+trainsrc = (HERE / "train_model.py").read_text()
 
 cells = [
     md("""
@@ -35,7 +36,9 @@ This notebook trains **RF-DETR** to detect people and their PPE, then packs the 
 | 6 | Score the new model and the current website model on the same test images | 3 min |
 | 7 | Download `safetynet-model.zip` and upload it in **Training Lab → Models** | 1 min |
 
-Free Colab can disconnect after a few hours. Training saves checkpoints to Google Drive so a restart can resume.
+Free Colab can disconnect after a few hours. Set `SAVE_TO_DRIVE = True` in Settings to keep checkpoints in Google Drive, so a restart resumes instead of starting again.
+
+If a cell shows an error, the cells after it stop with a short message that points back to it. Fix the first red cell, then **Run all** again.
 """),
     md("## 1. Settings"),
     code("""
@@ -54,24 +57,33 @@ ROBOFLOW_DATASETS = [
     ("roboflow-universe-projects", "construction-site-safety"),
 ]
 
-# Save checkpoints to Google Drive so a disconnect does not lose the work
-SAVE_TO_DRIVE = True
+# True = keep checkpoints in Google Drive so a disconnect does not lose the work.
+# If Drive asks for permission, pick the same Google account you are signed in to Colab with.
+# If Drive cannot connect, the notebook carries on and saves checkpoints in this session only.
+SAVE_TO_DRIVE = False
 """),
     md("## 2. GPU check and install"),
     code("""
 !nvidia-smi --query-gpu=name,memory.total --format=csv || echo "No GPU: Runtime > Change runtime type > T4 GPU"
-!pip -q install "rfdetr[train,loggers,augment]==1.13.2" onnx onnxruntime-gpu pycocotools roboflow
+!pip -q install "rfdetr[train,augment,onnx]==1.13.2"
+!python -c "import rfdetr, torch, onnxruntime; print('RF-DETR', rfdetr.__version__, '| torch', torch.__version__, '| GPU', torch.cuda.is_available())"
 """),
     code("%%writefile prepare_dataset.py\n" + prep),
     code("%%writefile evaluate_onnx.py\n" + evalsrc),
+    code("%%writefile train_model.py\n" + trainsrc),
     code("""
 import os, json, zipfile, shutil, datetime, pathlib
 WORK = pathlib.Path("/content/work"); WORK.mkdir(exist_ok=True)
 CKPT = WORK / "checkpoints"
 if SAVE_TO_DRIVE:
-    from google.colab import drive
-    drive.mount("/content/drive")
-    CKPT = pathlib.Path("/content/drive/MyDrive/SafetyNet/checkpoints")
+    try:
+        from google.colab import drive
+        drive.mount("/content/drive")
+        CKPT = pathlib.Path("/content/drive/MyDrive/SafetyNet/checkpoints")
+    except Exception as e:
+        print("⚠️ Google Drive did not connect (", e, ").")
+        print("   Carrying on: checkpoints are kept in this session only. If Colab disconnects, training starts again.")
+        print("   Tip: open Colab in a browser window signed in to one Google account only.")
 CKPT.mkdir(parents=True, exist_ok=True)
 print("Checkpoints go to", CKPT)
 """),
@@ -113,46 +125,33 @@ subprocess.run([sys.executable, "prepare_dataset.py", "--out", "/content/dataset
 """),
     md("## 6. Train\n\nAugmentation makes extra versions of each photo during training: mirrored, darker or brighter, slightly blurred, slightly rotated. This helps the model handle night shifts, shaky cameras and odd angles."),
     code("""
-from rfdetr import RFDETRNano, RFDETRSmall, RFDETRMedium
-Model = {"nano": RFDETRNano, "small": RFDETRSmall, "medium": RFDETRMedium}[MODEL_SIZE]
-model = Model()
-
-AUGMENT = {
-    "HorizontalFlip": {"p": 0.5},
-    "RandomBrightnessContrast": {"brightness_limit": [-0.4, 0.2], "contrast_limit": 0.2, "p": 0.5},  # dark sites
-    "GaussianBlur": {"blur_limit": [3, 7], "p": 0.2},                                               # blur / motion
-    "Rotate": {"limit": 10, "p": 0.3},                                                              # tilted cameras
-    "GaussNoise": {"p": 0.15},                                                                      # noisy CCTV
-}
-resume = CKPT / "last.ckpt"   # written after every epoch
-model.train(
-    dataset_dir="/content/dataset", epochs=EPOCHS, batch_size=BATCH_SIZE, grad_accum_steps=max(1, 16 // BATCH_SIZE),
-    output_dir=str(CKPT), aug_config=AUGMENT, early_stopping=True, early_stopping_patience=12,
-    resume=str(resume) if resume.exists() else None,
-)
+settings = {"model_size": MODEL_SIZE, "epochs": EPOCHS, "batch_size": BATCH_SIZE, "dataset_dir": "/content/dataset",
+            "checkpoint_dir": str(CKPT), "export_dir": "/content/export"}
+pathlib.Path("settings.json").write_text(json.dumps(settings))
+shutil.rmtree("/content/export", ignore_errors=True)
+# Runs in its own process so the freshly installed packages load cleanly. Progress prints below.
+!python train_model.py settings.json
+RESULT = pathlib.Path("/content/export/result.json")
+if not RESULT.exists():
+    raise SystemExit("❌ Training stopped with an error. Scroll up in this cell to the first red message.")
+result = json.loads(RESULT.read_text())
+new = result["metrics"]
 """),
-    md("## 7. Export and compare with the current website model\n\nBoth models are scored on the **same test images** with the same code. The website only lets you switch on the new model if its mAP is at least as high."),
-    code("""
-from prepare_dataset import CLASSES
-from evaluate_onnx import evaluate
-best = Model(pretrain_weights=str(CKPT / "checkpoint_best_total.pth"))
-assert best.class_names == CLASSES, best.class_names
-onnx_path = best.export(output_dir="/content/export")
-new = evaluate(onnx_path, "/content/dataset/test", CLASSES)
-print("New model  mAP50-95 = %.1f%%   mAP50 = %.1f%%" % (new["map50_95"] * 100, new["map50"] * 100))
-"""),
+    md("## 7. Compare with the current website model\n\nThe new model was exported and scored at the end of training. Both models are scored on the **same test images** with the same code. The website only lets you switch on the new model if its mAP is at least as high."),
     code("""
 # Optional: score the model that is active on the website now.
 # Website: Training Lab -> Models -> "Download" next to the active model, then set True and run.
 COMPARE_WITH_CURRENT = False
+if "new" not in globals():
+    raise SystemExit("❌ No trained model yet. Fix the first cell with a red error above, then Run all again.")
 old = None
 if COMPARE_WITH_CURRENT:
     from google.colab import files
     up = files.upload()
     z = next(iter(up))
     with zipfile.ZipFile(z) as f: f.extractall("/content/current")
-    old_cfg = json.loads(pathlib.Path("/content/current/config.json").read_text())
-    old = evaluate("/content/current/model.onnx", "/content/dataset/test", old_cfg["classes"])
+    !python evaluate_onnx.py /content/current/model.onnx /content/dataset/test --config /content/current/config.json --out /content/current/metrics.json
+    old = json.loads(pathlib.Path("/content/current/metrics.json").read_text())
 
 import pandas as pd
 rows = {"New model": new}
@@ -164,20 +163,22 @@ if old:
 """),
     md("## 8. Download the model package"),
     code("""
+if "result" not in globals():
+    raise SystemExit("❌ No trained model yet. Fix the first cell with a red error above, then Run all again.")
 stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
 config = {
     "name": f"{MODEL_NAME} ({MODEL_SIZE}, {stamp})",
     "model": "model.onnx",
-    "classes": CLASSES,
-    "inputSize": best.model_config.resolution,
+    "classes": result["classes"],
+    "inputSize": result["input_size"],
     "scoreThreshold": 0.4,
     "metrics": {"map50_95": new["map50_95"], "map50": new["map50"], "per_class": new["per_class"],
                 "test_images": len(list(pathlib.Path("/content/dataset/test").glob("*.jpg")))},
     "previous": ({"map50_95": old["map50_95"], "map50": old["map50"]} if old else None),
-    "training": {"size": MODEL_SIZE, "epochs": EPOCHS, "augmentation": list(AUGMENT), "sources": SOURCES},
+    "training": {"size": MODEL_SIZE, "epochs": EPOCHS, "augmentation": result["augmentation"], "sources": SOURCES},
 }
 pkg = pathlib.Path("/content/package"); shutil.rmtree(pkg, ignore_errors=True); pkg.mkdir()
-shutil.copy(onnx_path, pkg / "model.onnx")
+shutil.copy(result["onnx"], pkg / "model.onnx")
 (pkg / "config.json").write_text(json.dumps(config, indent=2))
 with zipfile.ZipFile("/content/safetynet-model.zip", "w", zipfile.ZIP_STORED) as z:
     for f in pkg.iterdir(): z.write(f, f.name)
