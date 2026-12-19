@@ -1,0 +1,58 @@
+"""Train RF-DETR on the merged dataset, export the best checkpoint to ONNX and score it on the test split.
+
+Runs as its own process (python train_model.py settings.json) so the packages installed in the notebook
+are loaded fresh. This avoids the "restart session" problems Colab has after pip changes a package.
+Writes <export_dir>/result.json with the ONNX path, input size and metrics.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+from evaluate_onnx import evaluate
+from prepare_dataset import CLASSES
+
+AUGMENT = {
+    "HorizontalFlip": {"p": 0.5},
+    "RandomBrightnessContrast": {"brightness_limit": [-0.4, 0.2], "contrast_limit": 0.2, "p": 0.5},  # dark sites
+    "GaussianBlur": {"blur_limit": [3, 7], "p": 0.2},                                               # blur / motion
+    "Rotate": {"limit": 10, "p": 0.3},                                                              # tilted cameras
+    "GaussNoise": {"p": 0.15},                                                                      # noisy CCTV
+}
+
+
+def main(settings_path: str) -> None:
+    s = json.loads(Path(settings_path).read_text())
+    from rfdetr import RFDETRMedium, RFDETRNano, RFDETRSmall
+    Model = {"nano": RFDETRNano, "small": RFDETRSmall, "medium": RFDETRMedium}[s["model_size"]]
+    ckpt = Path(s["checkpoint_dir"]); ckpt.mkdir(parents=True, exist_ok=True)
+    export_dir = Path(s["export_dir"]); export_dir.mkdir(parents=True, exist_ok=True)
+
+    if s.get("epochs", 0) > 0:
+        resume = ckpt / "last.ckpt"  # written after every epoch
+        if resume.exists():
+            print("Resuming from", resume, flush=True)
+        model = Model(**({"pretrain_weights": None} if s.get("no_pretrained") else {}))
+        model.train(
+            dataset_dir=s["dataset_dir"], epochs=s["epochs"], batch_size=s["batch_size"],
+            grad_accum_steps=max(1, 16 // s["batch_size"]), output_dir=str(ckpt), aug_config=AUGMENT,
+            early_stopping=True, early_stopping_patience=12, tensorboard=False,
+            resume=str(resume) if resume.exists() else None,
+        )
+
+    best = Model(pretrain_weights=str(ckpt / "checkpoint_best_total.pth"))
+    assert list(best.class_names) == CLASSES, best.class_names
+    onnx_path = best.export(output_dir=str(export_dir))
+    if not onnx_path or not Path(str(onnx_path)).is_file():
+        onnx_path = max(export_dir.glob("*.onnx"), key=lambda f: f.stat().st_mtime)
+    onnx_path = str(onnx_path)
+    metrics = evaluate(onnx_path, Path(s["dataset_dir"]) / "test", CLASSES)
+    result = {"onnx": onnx_path, "input_size": best.model_config.resolution, "classes": CLASSES,
+              "augmentation": list(AUGMENT), "metrics": metrics}
+    (export_dir / "result.json").write_text(json.dumps(result, indent=2))
+    print("New model  mAP50-95 = %.1f%%   mAP50 = %.1f%%" % (metrics["map50_95"] * 100, metrics["map50"] * 100))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

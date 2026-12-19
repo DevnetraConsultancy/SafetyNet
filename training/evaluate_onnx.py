@@ -78,9 +78,13 @@ if __name__ == "__main__":
     ap.add_argument("onnx")
     ap.add_argument("test_dir")
     ap.add_argument("--config", help="config.json with the class list; default = SafetyNet classes")
+    ap.add_argument("--out", help="also write the result to this JSON file")
     a = ap.parse_args()
     if a.config:
         classes = json.loads(Path(a.config).read_text())["classes"]
     else:
         from prepare_dataset import CLASSES as classes
-    print(json.dumps(evaluate(a.onnx, a.test_dir, classes), indent=2))
+    result = evaluate(a.onnx, a.test_dir, classes)
+    if a.out:
+        Path(a.out).write_text(json.dumps(result, indent=2))
+    print(json.dumps(result, indent=2))
