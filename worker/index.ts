@@ -76,18 +76,23 @@ async function startSession(c: Context<AppEnv>, user: SessionUser) {
   });
 }
 
-async function requireUser(c: Context<AppEnv>, next: Next) {
+/** The signed-in user, or null when there is no valid session. */
+async function sessionUser(c: Context<AppEnv>): Promise<SessionUser | null> {
   const token = getCookie(c, COOKIE);
-  if (!token) return c.json({ error: "Please sign in." }, 401);
+  if (!token) return null;
   try {
     const payload = await verify(token, secret(c.env), "HS256");
-    const row = await c.env.DB.prepare("SELECT id, email, name, picture, role FROM users WHERE id = ?")
+    return await c.env.DB.prepare("SELECT id, email, name, picture, role FROM users WHERE id = ?")
       .bind(String(payload.sub)).first<SessionUser>();
-    if (!row) return c.json({ error: "Please sign in." }, 401);
-    c.set("user", row);
   } catch {
-    return c.json({ error: "Your session has ended. Please sign in again." }, 401);
+    return null;
   }
+}
+
+async function requireUser(c: Context<AppEnv>, next: Next) {
+  const user = await sessionUser(c);
+  if (!user) return c.json({ error: "Please sign in." }, 401);
+  c.set("user", user);
   await next();
 }
 
@@ -141,7 +146,8 @@ app.post("/auth/logout", (c) => {
   return c.json({ ok: true });
 });
 
-app.get("/me", requireUser, (c) => c.json({ user: c.get("user") }));
+// 200 with user: null when signed out, so visitors don't see a failed request in the browser console.
+app.get("/me", async (c) => c.json({ user: await sessionUser(c) }));
 
 // ---------- events (red / non-compliant moments) ----------
 

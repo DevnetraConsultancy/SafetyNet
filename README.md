@@ -29,11 +29,11 @@ For hot reload of the website, run `npx wrangler dev` in one terminal and `npm r
 
 ## Training the PPE model
 
-Open `notebooks/SafetyNet_Train_PPE_Model.ipynb` in Google Colab (free T4 GPU) and run all cells. It:
+Open `notebooks/SafetyNet_Train_PPE_Model.ipynb` in Google Colab (free T4 GPU) and run all cells. Choose **Runtime → Change runtime type → T4 GPU** first; the notebook stops if there is no GPU. Do not use "Save in GitHub" in Colab: it commits to `main`. It:
 
 1. downloads public PPE datasets (Ultralytics Construction-PPE, CC BY 4.0; optional Roboflow Universe sets),
 2. merges them with your Training Lab export (`training/prepare_dataset.py`),
-3. fine-tunes RF-DETR with augmentation (flip, brightness, blur, rotation, noise),
+3. fine-tunes RF-DETR with augmentation (flip, brightness, blur, rotation, noise) in `training/train_model.py`,
 4. exports ONNX and scores it on the test split (`training/evaluate_onnx.py`), optionally next to the deployed model,
 5. downloads `safetynet-model.zip`.
 
