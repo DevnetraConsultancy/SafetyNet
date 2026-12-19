@@ -7,7 +7,10 @@ Output layout (what RF-DETR expects):
 
 Sources supported:
     - YOLO folders (images/<split>, labels/<split>) with a class-name map, e.g. Ultralytics Construction-PPE
+    - SH17 (YOLO txt files anywhere under the folder, matched to images by file name)
+    - Pascal VOC folders (one .xml per image), e.g. Kaggle "Safety Helmet Detection"
     - COCO folders (an _annotations.coco.json next to the images), e.g. a SafetyNet Training Lab export
+      or the COCO "cell phone" subset made by fetch_coco_phones.py
 Every source class is mapped onto the SafetyNet class list below; unmapped classes are dropped.
 """
 from __future__ import annotations
@@ -19,25 +22,30 @@ import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import xml.etree.ElementTree as ET
+
 from PIL import Image
 
 # The single class list the website understands (see shared/ppe.ts). Order = class index in the model.
+# SafetyNet detects exactly these: person count, helmet yes/no (colour is read in the browser from the helmet pixels),
+# high-visibility vest / PPE kit, safety footwear and mobile phone use.
 CLASSES = [
     "person",
     "helmet", "no_helmet",
     "vest", "no_vest",
     "shoes", "no_shoes",
-    "gloves", "no_gloves",
-    "goggles", "no_goggles",
-    "mask", "no_mask",
+    "phone",
 ]
 CLASS_ID = {c: i for i, c in enumerate(CLASSES)}
 
 # Ultralytics Construction-PPE (CC BY 4.0): index -> SafetyNet class (None = drop)
 CONSTRUCTION_PPE_MAP = {
-    0: "helmet", 1: "gloves", 2: "vest", 3: "shoes", 4: "goggles", 5: "person",
-    6: "no_helmet", 7: "no_goggles", 8: "no_gloves", 9: "no_shoes", 10: None, 11: "no_vest",
+    0: "helmet", 1: None, 2: "vest", 3: "shoes", 4: None, 5: "person",
+    6: "no_helmet", 7: None, 8: None, 9: "no_shoes", 10: None, 11: "no_vest",
 }
+
+# SH17 (sh17.yaml order): keep person, helmet, shoes, safety-vest; drop body parts and other PPE.
+SH17_MAP = {0: "person", 10: "helmet", 14: "shoes", 16: "vest"}
 
 # Common class names in public PPE datasets (e.g. Roboflow Universe "Construction Site Safety") -> SafetyNet class.
 # Matching is case-insensitive and ignores spaces, dashes and underscores.
@@ -49,9 +57,7 @@ NAME_MAP = {
     "novest": "no_vest", "nosafetyvest": "no_vest",
     "shoes": "shoes", "boots": "shoes", "safetyshoes": "shoes", "safetyboot": "shoes", "safetyboots": "shoes",
     "noshoes": "no_shoes", "noboots": "no_shoes",
-    "gloves": "gloves", "glove": "gloves", "nogloves": "no_gloves", "noglove": "no_gloves",
-    "goggles": "goggles", "glasses": "goggles", "safetyglasses": "goggles", "nogoggles": "no_goggles", "nogoggle": "no_goggles",
-    "mask": "mask", "facemask": "mask", "nomask": "no_mask",
+    "phone": "phone", "cellphone": "phone", "mobilephone": "phone", "mobile": "phone", "smartphone": "phone",
 }
 
 
@@ -100,6 +106,60 @@ def read_yolo(root: Path, class_map: dict[int, str | None], name: str) -> list[I
     return items
 
 
+def read_yolo_anywhere(root: Path, class_map: dict[int, str], name: str) -> list[Item]:
+    """YOLO labels anywhere under root (e.g. SH17 from Kaggle): each image's .txt is found by file name."""
+    labels = {p.stem: p for p in root.rglob("*.txt")}
+    items: list[Item] = []
+    for img in sorted(root.rglob("*")):
+        if img.suffix.lower() not in IMG_EXT or img.stem not in labels:
+            continue
+        try:
+            with Image.open(img) as im:
+                w, h = im.size
+        except OSError:
+            continue
+        it = Item(image=img, width=w, height=h, group="any")
+        for line in labels[img.stem].read_text().splitlines():
+            parts = line.split()
+            if len(parts) < 5 or int(float(parts[0])) not in class_map:
+                continue
+            cx, cy, bw, bh = (float(v) for v in parts[1:5])
+            it.boxes.append((class_map[int(float(parts[0]))], (cx - bw / 2) * w, (cy - bh / 2) * h, bw * w, bh * h))
+        items.append(it)
+    print(f"{name}: {len(items)} images, {sum(len(i.boxes) for i in items)} boxes")
+    return items
+
+
+def read_voc(root: Path, name: str) -> list[Item]:
+    """Pascal VOC: one .xml per image anywhere under root. Class names go through NAME_MAP ("head" = no helmet)."""
+    images = {p.name: p for p in root.rglob("*") if p.suffix.lower() in IMG_EXT}
+    items: list[Item] = []
+    for xml in sorted(root.rglob("*.xml")):
+        try:
+            doc = ET.parse(xml).getroot()
+        except ET.ParseError:
+            continue
+        fname = (doc.findtext("filename") or "").strip()
+        img = images.get(fname) or images.get(xml.stem + ".png") or images.get(xml.stem + ".jpg")
+        if img is None:
+            continue
+        w = int(float(doc.findtext("size/width") or 0)); h = int(float(doc.findtext("size/height") or 0))
+        if not w or not h:
+            with Image.open(img) as im:
+                w, h = im.size
+        it = Item(image=img, width=w, height=h, group="any")
+        for obj in doc.iter("object"):
+            cls = normalise(obj.findtext("name") or "")
+            bb = obj.find("bndbox")
+            if cls is None or bb is None:
+                continue
+            x1, y1, x2, y2 = (float(bb.findtext(k) or 0) for k in ("xmin", "ymin", "xmax", "ymax"))
+            it.boxes.append((cls, x1, y1, x2 - x1, y2 - y1))
+        items.append(it)
+    print(f"{name}: {len(items)} images, {sum(len(i.boxes) for i in items)} boxes")
+    return items
+
+
 def read_coco(folder: Path, name: str, class_map: dict[str, str] | None = None) -> list[Item]:
     """Read a COCO folder (a Training Lab export or a Roboflow COCO download). Class names are matched by name."""
     ann = json.loads((folder / "_annotations.coco.json").read_text())
@@ -108,6 +168,8 @@ def read_coco(folder: Path, name: str, class_map: dict[str, str] | None = None) 
     for im in ann["images"]:
         by_img[im["id"]] = Item(image=folder / im["file_name"], width=im["width"], height=im["height"], group="any")
     for a in ann["annotations"]:
+        if a.get("iscrowd"):
+            continue
         raw = cats[a["category_id"]]
         cname = (class_map or {}).get(raw) or normalise(raw)
         if cname is None or a["image_id"] not in by_img:
@@ -139,13 +201,24 @@ def split(items: list[Item], valid: float, test: float, seed: int) -> dict[str, 
     return out
 
 
-def write_coco(items: list[Item], dest: Path) -> None:
+def write_coco(items: list[Item], dest: Path, max_side: int = 1280) -> None:
+    """Write images and annotations. Images larger than max_side are shrunk (boxes scaled to match),
+    which keeps a dataset of many high-resolution photos fast to train on."""
     dest.mkdir(parents=True, exist_ok=True)
     images, anns = [], []
     aid = 1
     for n, it in enumerate(items, start=1):
-        fname = f"{n:06d}{it.image.suffix.lower()}"
-        shutil.copy2(it.image, dest / fname)
+        k = min(1.0, max_side / max(it.width, it.height)) if max_side else 1.0
+        if k < 1.0:
+            fname = f"{n:06d}.jpg"
+            with Image.open(it.image) as im:
+                im = im.convert("RGB").resize((max(1, round(it.width * k)), max(1, round(it.height * k))), Image.LANCZOS)
+                im.save(dest / fname, quality=92)
+            it.boxes = [(c, x * k, y * k, w * k, h * k) for c, x, y, w, h in it.boxes]
+            it.width, it.height = im.size
+        else:
+            fname = f"{n:06d}{it.image.suffix.lower()}"
+            shutil.copy2(it.image, dest / fname)
         images.append({"id": n, "file_name": fname, "width": it.width, "height": it.height})
         for cls, x, y, w, h in it.boxes:
             x, y = max(0.0, x), max(0.0, y)
@@ -171,16 +244,23 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--construction-ppe", type=Path, help="folder with images/ and labels/")
+    ap.add_argument("--sh17", type=Path, help="SH17 folder (Kaggle mugheesahmad/sh17-dataset-for-ppe-detection)")
+    ap.add_argument("--voc", type=Path, action="append", default=[], help="Pascal VOC folder (repeatable)")
     ap.add_argument("--coco", type=Path, action="append", default=[], help="extra COCO folder (repeatable)")
     ap.add_argument("--coco-split-root", type=Path, action="append", default=[],
                     help="COCO dataset with train/valid/test sub-folders, e.g. a Roboflow download (repeatable)")
     ap.add_argument("--max-images", type=int, default=0, help="keep only N images (quick tests)")
+    ap.add_argument("--max-side", type=int, default=1280, help="shrink larger images to this many pixels (0 = keep)")
     ap.add_argument("--seed", type=int, default=42)
     a = ap.parse_args()
 
     items: list[Item] = []
     if a.construction_ppe:
         items += read_yolo(a.construction_ppe, CONSTRUCTION_PPE_MAP, "Construction-PPE")
+    if a.sh17:
+        items += read_yolo_anywhere(a.sh17, SH17_MAP, "SH17")
+    for v in a.voc:
+        items += read_voc(v, f"VOC {v.name}")
     for c in a.coco:
         items += read_coco(c, f"COCO {c.name}")
     for root in a.coco_split_root:
@@ -199,7 +279,7 @@ def main() -> None:
         shutil.rmtree(a.out)
     splits = split(items, valid=0.1, test=0.1, seed=a.seed)
     for name, part in splits.items():
-        write_coco(part, a.out / name)
+        write_coco(part, a.out / name, a.max_side)
     summary(splits)
     print(f"\nDataset written to {a.out}")
 

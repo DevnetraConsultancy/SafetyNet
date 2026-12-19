@@ -19,7 +19,7 @@ type AppEnv = { Bindings: Env; Variables: { user: SessionUser } };
 
 const COOKIE = "sn_session";
 const SESSION_DAYS = 7;
-const PPE_IDS = ["helmet", "vest", "shoes", "gloves", "goggles", "mask"];
+const PPE_IDS = ["helmet", "vest", "shoes", "phone"];
 const SOURCES = ["camera", "image", "video"];
 
 const app = new Hono<AppEnv>().basePath("/api");
@@ -363,8 +363,8 @@ app.delete("/models/:id", requireUser, requireAdmin, async (c) => {
 
 // ---------- Training Lab ----------
 
-const LAB_CLASSES = ["person", "helmet", "no_helmet", "vest", "no_vest", "shoes", "no_shoes", "gloves", "no_gloves",
-  "goggles", "no_goggles", "mask", "no_mask"];
+// Same list and order as training/prepare_dataset.py CLASSES.
+const LAB_CLASSES = ["person", "helmet", "no_helmet", "vest", "no_vest", "shoes", "no_shoes", "phone"];
 
 interface LabRow { id: string; image_key: string; width: number; height: number; source: string; event_id: string | null;
   annotations: string; status: string; created_at: string; updated_at: string | null }

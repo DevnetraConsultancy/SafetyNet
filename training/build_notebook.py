@@ -17,22 +17,27 @@ def code(text):
 prep = (HERE / "prepare_dataset.py").read_text()
 evalsrc = (HERE / "evaluate_onnx.py").read_text()
 trainsrc = (HERE / "train_model.py").read_text()
+cocosrc = (HERE / "fetch_coco_phones.py").read_text()
 
 cells = [
     md("""
 # SafetyNet: train the PPE detection model
 
-This notebook trains **RF-DETR** to detect people and their PPE, then packs the model for the SafetyNet website.
+This notebook trains **RF-DETR** for the six SafetyNet checks, then packs the model for the website.
 
-**Before you start:** Runtime → Change runtime type → **T4 GPU** → Save. Then Runtime → **Run all**.
+The model detects: **person**, **helmet / no helmet**, **high-visibility vest / no vest**, **safety footwear / no footwear** and **mobile phone**. Helmet colour is read by the website from the helmet's pixels, so it needs no training.
 
-| Step | What happens | Time on a free T4 |
+**Before you start:** Runtime → Change runtime type → pick a GPU → Save. Then Runtime → **Run all**.
+
+With Colab Pro pick **A100** (fastest) or **L4**. **T4** also works but is about 4 times slower.
+
+| Step | What happens | Time |
 |---|---|---|
 | 1 | Check the GPU and install RF-DETR | 3 min |
-| 2 | Download public PPE datasets | 2 min |
+| 2 | Download public datasets (about 17,000 images) | 15 to 25 min |
 | 3 | (Optional) add your Training Lab export | 1 min |
-| 4 | Merge everything into one dataset | 1 min |
-| 5 | Train with augmentation (flip, brightness, blur, rotation) | 1 to 2 hours |
+| 4 | Merge everything into one dataset | 10 min |
+| 5 | Train with augmentation (flip, brightness, blur, rotation) | A100: 3 to 4 h · L4: 6 to 8 h · T4: 12 h or more |
 | 6 | Score the new model and the current website model on the same test images | 3 min |
 | 7 | Download `safetynet-model.zip` and upload it in **Training Lab → Models** | 1 min |
 
@@ -44,9 +49,15 @@ If a cell shows an error, the cells after it stop with a short message that poin
     code("""
 # Model size: "nano" (fastest in the browser), "small" (balanced, recommended), "medium" (most accurate, slower)
 MODEL_SIZE = "small"
-EPOCHS = 60
-BATCH_SIZE = 4            # safe for a T4; lower to 2 if you see "CUDA out of memory"
+EPOCHS = 30               # about 17,000 images: 30 passes is enough (early stopping ends sooner if it stops improving)
+BATCH_SIZE = "auto"       # auto = 16 on A100, 8 on L4, 4 on T4; type a number to override (lower it on "CUDA out of memory")
 MODEL_NAME = "RF-DETR PPE"  # shown on the website
+
+# Public datasets. True = download and use it.
+USE_SH17 = True           # SH17: 8,099 factory photos (person, helmet, vest, shoes). Authors allow research and education use.
+USE_HARDHAT = True        # Hard Hat Workers: 5,000 photos (helmet / bare head). Licence CC0.
+USE_COCO_PHONES = True    # COCO 2017: photos of people holding a mobile phone. Licence CC BY 4.0.
+COCO_PHONE_IMAGES = 3000  # how many COCO phone photos to add (0 = all, about 4,800)
 
 # Optional extra public datasets from Roboflow Universe (needs a free Roboflow API key).
 # Check each dataset's licence on its Roboflow page before using it commercially.
@@ -68,13 +79,20 @@ import shutil, subprocess
 if shutil.which("nvidia-smi") is None:
     raise SystemExit("❌ No GPU. Click Runtime → Change runtime type → choose T4 GPU → Save. "
                      "Then click Runtime → Run all again. (The bottom bar must say T4, not only 'High RAM'.)")
-print(subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"], capture_output=True, text=True).stdout)
-!pip -q install "rfdetr[train,augment,onnx]==1.13.2"
+gpu = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"], capture_output=True, text=True).stdout.strip().splitlines()[0]
+gpu_name, gpu_mb = [x.strip() for x in gpu.split(",")]
+if BATCH_SIZE == "auto":
+    BATCH_SIZE = 16 if int(gpu_mb) >= 40000 else 8 if int(gpu_mb) >= 20000 else 4
+print(f"GPU: {gpu_name} ({int(gpu_mb) // 1024} GB) → batch size {BATCH_SIZE}")
+if "T4" in gpu_name:
+    print("ℹ️ T4 is the slowest choice. With Colab Pro, A100 or L4 finishes several times sooner.")
+!pip -q install "rfdetr[train,augment,onnx]==1.13.2" kagglehub
 !python -c "from importlib.metadata import version as v; import torch; print('RF-DETR', v('rfdetr'), '| torch', torch.__version__, '| GPU', torch.cuda.is_available())"
 """),
     code("%%writefile prepare_dataset.py\n" + prep),
     code("%%writefile evaluate_onnx.py\n" + evalsrc),
     code("%%writefile train_model.py\n" + trainsrc),
+    code("%%writefile fetch_coco_phones.py\n" + cocosrc),
     code("""
 import os, json, zipfile, shutil, datetime, pathlib
 WORK = pathlib.Path("/content/work"); WORK.mkdir(exist_ok=True)
@@ -91,11 +109,43 @@ if SAVE_TO_DRIVE:
 CKPT.mkdir(parents=True, exist_ok=True)
 print("Checkpoints go to", CKPT)
 """),
-    md("## 3. Public datasets\n\n**Ultralytics Construction-PPE** (CC BY 4.0): 1,000 images with helmet, vest, boots, gloves, goggles and their \"missing\" versions."),
+    md("""## 3. Public datasets
+
+| Dataset | Images | Gives the model | Licence |
+|---|---|---|---|
+| Ultralytics Construction-PPE | 1,000 | person, helmet, vest, footwear and their "missing" versions | CC BY 4.0 |
+| SH17 (Kaggle) | 8,099 | person, helmet, vest, shoes in real factories | research and education |
+| Hard Hat Workers (Kaggle) | 5,000 | helmet and bare head | CC0 |
+| COCO 2017 | up to 4,800 | person and mobile phone | CC BY 4.0 |
+
+Gloves, goggles and masks in these datasets are left out on purpose."""),
     code("""
+import subprocess, sys
 !wget -q -O /content/cppe.zip https://github.com/ultralytics/assets/releases/download/v0.0.0/construction-ppe.zip
 !unzip -q -o /content/cppe.zip -d /content/sources/
 SOURCES = ["--construction-ppe", "/content/sources/construction-ppe"]
+
+def kaggle(slug):
+    import kagglehub
+    try:
+        return kagglehub.dataset_download(slug)
+    except Exception as e:
+        print(f"⚠️ Could not download {slug} from Kaggle ({e}).")
+        print("   Fix: sign in at kaggle.com → Settings → API → Create New Token. In Colab open the key icon (Secrets),")
+        print("   add KAGGLE_USERNAME and KAGGLE_KEY from that file, switch on notebook access, then run this cell again.")
+        return None
+
+if USE_SH17 and (p := kaggle("mugheesahmad/sh17-dataset-for-ppe-detection")):
+    SOURCES += ["--sh17", p]; print("Added SH17 from", p)
+if USE_HARDHAT and (p := kaggle("andrewmvd/hard-hat-detection")):
+    SOURCES += ["--voc", p]; print("Added Hard Hat Workers from", p)
+if USE_COCO_PHONES:
+    r = subprocess.run([sys.executable, "fetch_coco_phones.py", "--out", "/content/sources/coco/phones",
+                        "--max-images", str(COCO_PHONE_IMAGES)])
+    if r.returncode == 0:
+        SOURCES += ["--coco", "/content/sources/coco/phones"]
+    else:
+        print("⚠️ COCO phone photos could not be downloaded. Training goes on without them; the model will not learn mobile phones.")
 
 if USE_ROBOFLOW:
     from roboflow import Roboflow

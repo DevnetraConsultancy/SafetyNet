@@ -5,11 +5,11 @@ export interface Ann { label: string; x: number; y: number; w: number; h: number
 
 const CLASS_COLORS: Record<string, string> = {
   person: "#FFC400",
-  helmet: "#13824B", vest: "#13824B", shoes: "#13824B", gloves: "#13824B", goggles: "#13824B", mask: "#13824B",
+  helmet: "#13824B", vest: "#13824B", shoes: "#13824B", phone: "#D2232A",
 };
 const colorFor = (l: string) => CLASS_COLORS[l] ?? (l.startsWith("no_") ? "#D2232A" : "#FFC400");
 export const classLabel = (c: string) =>
-  c === "person" ? "Person" : c.startsWith("no_") ? `No ${c.slice(3)}` : c.charAt(0).toUpperCase() + c.slice(1);
+  c === "person" ? "Person" : c === "phone" ? "Mobile phone" : c.startsWith("no_") ? `No ${c.slice(3)}` : c.charAt(0).toUpperCase() + c.slice(1);
 
 type Drag =
   | { kind: "draw"; sx: number; sy: number }

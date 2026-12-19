@@ -33,3 +33,27 @@ describe("evaluateCompliance", () => {
     expect(r[0].status).toBe("unknown");
   });
 });
+
+describe("mobile phone rule", () => {
+  const phone = { label: "phone", score: 0.7, x: 160, y: 130, w: 15, h: 25 };
+  it("flags a worker holding a phone", () => {
+    const r = evaluateCompliance([person, phone], ["phone"]);
+    expect(r[0].status).toBe("missing");
+    expect(r[0].missing).toEqual(["phone"]);
+  });
+  it("passes a worker with no phone", () => {
+    const r = evaluateCompliance([person], ["phone"]);
+    expect(r[0].status).toBe("ok");
+    expect(r[0].worn).toEqual(["phone"]);
+  });
+});
+
+describe("worker order and helmet box", () => {
+  it("sorts workers left to right and keeps the helmet box", () => {
+    const right = { ...person, x: 400 };
+    const r = evaluateCompliance([right, person, { label: "helmet", score: 0.8, x: 430, y: 100, w: 40, h: 30 }], ["helmet"]);
+    expect(r.map((p) => p.box.x)).toEqual([100, 400]);
+    expect(r[1].helmet).toEqual({ x: 430, y: 100, w: 40, h: 30 });
+    expect(r[0].helmet).toBeUndefined();
+  });
+});

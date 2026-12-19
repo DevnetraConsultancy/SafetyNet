@@ -1,8 +1,16 @@
 import type { ReactElement } from "react";
-import type { PpeId } from "../../shared/ppe";
 
 // Pictograms in the spirit of safety signs: a solid disc with a cut-out symbol.
-const GLYPHS: Record<PpeId, ReactElement> = {
+// gloves, goggles and mask are no longer checked but stay so older events still show their sign.
+const GLYPHS: Record<string, ReactElement> = {
+  phone: (
+    <>
+      <rect x="17" y="9" width="14" height="28" rx="3" />
+      <rect x="19.5" y="13" width="9" height="17" rx="1" fill="var(--sign-bg)" />
+      <circle cx="24" cy="33.5" r="1.6" fill="var(--sign-bg)" />
+      <path d="M11.5 13.6l2.1-2.1 22.9 22.9-2.1 2.1z" stroke="var(--sign-bg)" strokeWidth="2" />
+    </>
+  ),
   helmet: (
     <>
       <path d="M12 29a12 12 0 0 1 24 0z" />
@@ -54,7 +62,7 @@ const GLYPHS: Record<PpeId, ReactElement> = {
   ),
 };
 
-export function PpeSign({ id, size = 48, tone = "default" }: { id: PpeId; size?: number; tone?: "default" | "yellow" | "muted" | "ok" | "stop" }) {
+export function PpeSign({ id, size = 48, tone = "default" }: { id: string; size?: number; tone?: "default" | "yellow" | "muted" | "ok" | "stop" }) {
   return (
     <svg className={`ppe-sign ppe-sign--${tone}`} width={size} height={size} viewBox="0 0 48 48" aria-hidden="true">
       <circle cx="24" cy="24" r="23" className="ppe-sign__disc" />

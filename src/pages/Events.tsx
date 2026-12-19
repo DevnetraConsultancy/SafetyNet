@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { PPE_BY_ID, type PpeId } from "../../shared/ppe";
+import { violationName } from "../../shared/ppe";
 import { PpeSign } from "../components/PpeSign";
 import { api, type EventRow } from "../lib/api";
 import { useAuth } from "../lib/auth";
@@ -87,7 +87,7 @@ export default function Events() {
                   <td>
                     <div className="missing-list">
                       {e.missing_ppe.map((m) => (
-                        <span key={m} title={PPE_BY_ID[m as PpeId]?.label}><PpeSign id={m as PpeId} size={28} tone="stop" /></span>
+                        <span key={m} title={violationName(m)}><PpeSign id={m} size={28} tone="stop" /></span>
                       ))}
                     </div>
                   </td>

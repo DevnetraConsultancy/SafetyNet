@@ -44,7 +44,7 @@ export default function Landing() {
         <ol>
           <li>
             <h3>Set the PPE requirement</h3>
-            <p>Select the mandatory PPE for the work area. A welding bay may require eye protection and gloves; scaffolding requires a safety helmet and safety footwear.</p>
+            <p>Select the mandatory PPE for the work area. A blast furnace area may require a safety helmet, hi-vis vest and safety footwear; a crane bay may also prohibit mobile phone use.</p>
           </li>
           <li>
             <h3>Connect a video source</h3>
@@ -59,8 +59,8 @@ export default function Landing() {
 
       <section className="gearband">
         <div>
-          <h2>Six PPE categories</h2>
-          <p>The detection model is trained on public PPE datasets and improves through site-specific images annotated in the Training Lab.</p>
+          <h2>Six automated checks</h2>
+          <p>Worker count, safety helmet, helmet colour, hi-vis vest or PPE kit, safety footwear and mobile phone use. The detection model is trained on public PPE datasets and improves through site-specific images annotated in the Training Lab.</p>
         </div>
         <div className="gearband__signs">
           {PPE_ITEMS.map((p) => (

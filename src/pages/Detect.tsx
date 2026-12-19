@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
-import { PPE_BY_ID, PPE_ITEMS, evaluateCompliance, type PersonResult, type PpeId } from "../../shared/ppe";
+import { CHECK_CLASS, PPE_BY_ID, PPE_ITEMS, evaluateCompliance, iou, type Box, type Detection, type PpeId } from "../../shared/ppe";
+import { classifyHelmetColor, shellRegion } from "../../shared/helmetColor";
 import { PpeSign } from "../components/PpeSign";
 import { IconCamera, IconImage, IconVideo } from "../components/Icons";
 import { getEngine, type Engine, type Frame } from "../lib/detector";
-import { drawResults } from "../lib/draw";
+import { COLORS, drawResults, workerAt, type Worker } from "../lib/draw";
 import { api } from "../lib/api";
 
 type Source = "camera" | "image" | "video";
@@ -17,7 +18,19 @@ function loadRequired(): PpeId[] {
     const v = JSON.parse(localStorage.getItem(STORE_KEY) ?? "null");
     if (Array.isArray(v)) return v.filter((x) => x in PPE_BY_ID);
   } catch { /* ignore */ }
-  return ["helmet", "shoes"];
+  return ["helmet", "vest", "shoes", "phone"];
+}
+
+/** Read each worker's helmet colour from a small copy of the helmet's shell. */
+const swatch = typeof document !== "undefined" ? document.createElement("canvas") : null;
+function helmetColour(frame: Frame, b: Box) {
+  if (!swatch || b.w < 6 || b.h < 6) return null;
+  const r = shellRegion(b), n = 16;
+  swatch.width = n; swatch.height = n;
+  const ctx = swatch.getContext("2d", { willReadFrequently: true })!;
+  ctx.clearRect(0, 0, n, n);
+  ctx.drawImage(frame, r.x, r.y, r.w, r.h, 0, 0, n, n);
+  return classifyHelmetColor(ctx.getImageData(0, 0, n, n).data);
 }
 
 export default function Detect() {
@@ -25,7 +38,8 @@ export default function Detect() {
   const [required, setRequired] = useState<PpeId[]>(loadRequired);
   const [eng, setEng] = useState<EngineState>({ status: "idle" });
   const [running, setRunning] = useState(false);
-  const [results, setResults] = useState<PersonResult[]>([]);
+  const [results, setResults] = useState<Worker[]>([]);
+  const [selected, setSelected] = useState<number | null>(null);
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
@@ -36,8 +50,15 @@ export default function Detect() {
   const streamRef = useRef<MediaStream | null>(null);
   const loopRef = useRef(0);
   const lastSaveRef = useRef(0);
-  const requiredRef = useRef(required);
-  requiredRef.current = required;
+  const selBoxRef = useRef<Box | null>(null);       // follows the selected worker from frame to frame
+  const lastRef = useRef<{ dets: Detection[]; frame: Frame; ppeAware: boolean } | null>(null);
+  const workersRef = useRef<Worker[]>([]);
+  // A check runs only when the active model has the class it needs (older models cannot see phones).
+  const classes = eng.engine?.classes;
+  const supported = (id: PpeId) => !classes || classes.includes(CHECK_CLASS[id]);
+  const active = required.filter(supported);
+  const requiredRef = useRef(active);
+  requiredRef.current = active;
 
   useEffect(() => { localStorage.setItem(STORE_KEY, JSON.stringify(required)); }, [required]);
 
@@ -65,7 +86,7 @@ export default function Detect() {
   useEffect(() => stopAll, [stopAll]);
 
   /** Save a red moment: screenshot (frame + boxes) and details go to the event log. */
-  const saveEvent = useCallback(async (frame: Frame, res: PersonResult[], src: Source) => {
+  const saveEvent = useCallback(async (frame: Frame, res: Worker[], src: Source) => {
     const red = res.filter((r) => r.status === "missing");
     if (!red.length || !canvasRef.current) return;
     const overlay = canvasRef.current;
@@ -97,11 +118,53 @@ export default function Detect() {
     const canvas = canvasRef.current!;
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     const dets = await engine.detect(frame);
-    const res = evaluateCompliance(dets, requiredRef.current, { ppeAware: engine.ppeAware });
-    drawResults(canvas.getContext("2d")!, res);
+    lastRef.current = { dets, frame, ppeAware: engine.ppeAware };
+    return show(dets, frame, engine.ppeAware);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Turn detections into workers, keep the selection on the same person, and draw. */
+  function show(dets: Detection[], frame: Frame, ppeAware: boolean): Worker[] {
+    const res: Worker[] = evaluateCompliance(dets, requiredRef.current, { ppeAware }).map((r, i) => ({
+      ...r, tag: `P${i + 1}`, helmetColor: r.helmet ? helmetColour(frame, r.helmet) : null,
+    }));
+    let sel: number | null = null;
+    if (selBoxRef.current) {
+      let best = 0.25;
+      res.forEach((w, i) => { const v = iou(w.box, selBoxRef.current!); if (v > best) { best = v; sel = i; } });
+      selBoxRef.current = sel != null ? res[sel].box : null;
+    }
+    workersRef.current = res;
+    const canvas = canvasRef.current;
+    if (canvas) drawResults(canvas.getContext("2d")!, res, sel);
     setResults(res);
+    setSelected(sel);
     return res;
-  }, []);
+  }
+
+  function select(i: number | null) {
+    const w = i != null ? workersRef.current[i] : undefined;
+    const next = w && selBoxRef.current !== w.box ? i : null;
+    selBoxRef.current = next != null ? workersRef.current[next].box : null;
+    setSelected(next);
+    const canvas = canvasRef.current;
+    if (canvas) drawResults(canvas.getContext("2d")!, workersRef.current, next);
+  }
+
+  function onStageClick(e: React.MouseEvent<HTMLDivElement>) {
+    const canvas = canvasRef.current;
+    if (!canvas || !workersRef.current.length) return;
+    const r = canvas.getBoundingClientRect();
+    const x = ((e.clientX - r.left) / r.width) * canvas.width, y = ((e.clientY - r.top) / r.height) * canvas.height;
+    const i = workerAt(workersRef.current, x, y);
+    if (i != null || selBoxRef.current) select(i);
+  }
+
+  // For a still photo, changing the required PPE re-checks the same detections at once.
+  const activeKey = active.join(",");
+  useEffect(() => {
+    const last = lastRef.current;
+    if (last && source === "image" && mediaUrl) show(last.dets, last.frame, last.ppeAware);
+  }, [activeKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const runVideoLoop = useCallback(async (engine: Engine, src: Source) => {
     const id = ++loopRef.current;
@@ -150,6 +213,7 @@ export default function Detect() {
     setError(null);
     stopAll();
     setResults([]);
+    selBoxRef.current = null; lastRef.current = null; workersRef.current = [];
     if (mediaUrl) URL.revokeObjectURL(mediaUrl);
     setMediaUrl(URL.createObjectURL(file));
   }
@@ -181,6 +245,8 @@ export default function Detect() {
     if (mediaUrl) URL.revokeObjectURL(mediaUrl);
     setMediaUrl(null);
     setResults([]);
+    selBoxRef.current = null; lastRef.current = null; workersRef.current = [];
+    setSelected(null);
     setError(null);
     canvasRef.current?.getContext("2d")?.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
     setSource(s);
@@ -192,6 +258,7 @@ export default function Detect() {
 
   const ok = results.filter((r) => r.status === "ok").length;
   const red = results.filter((r) => r.status === "missing").length;
+  const assessed = results.length > 0 && results.every((r) => r.status !== "unknown");
   const showVideo = source === "camera" || (source === "video" && mediaUrl);
   const showImage = source === "image" && mediaUrl;
   const hasMedia = (source === "camera" && running) || !!mediaUrl;
@@ -207,9 +274,27 @@ export default function Detect() {
 
       <div className="detect">
         <div>
+            {hasMedia && (
+              <div className="stage-head" aria-live="polite">
+                {eng.status === "loading" && <span className="pill">Loading model…</span>}
+                {results.length > 0 && (assessed ? (
+                  <span className={`pill pill--summary num ${red ? "pill--stop" : "pill--ok"}`}>
+                    <b>{ok}/{results.length}</b> compliant
+                    <span className="pill__bar" aria-hidden="true">
+                      {results.map((r, i) => <i key={i} style={{ background: r.status === "ok" ? "#fff" : "rgba(255,255,255,.35)" }} />)}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="pill num">{results.length} {results.length === 1 ? "worker" : "workers"} · PPE not assessed</span>
+                ))}
+                {eng.status === "ready" && hasMedia && results.length === 0 && <span className="pill">No workers in view</span>}
+                {savedAt && Date.now() - savedAt < 4000 && <span className="pill pill--amber">Violation logged</span>}
+              </div>
+            )}
+
           <div className="stage">
             <div className="stage__media" style={{ visibility: hasMedia ? "visible" : "hidden" }}>
-              <div className="stage__layer">
+              <div className="stage__layer" onClick={onStageClick}>
                 {showVideo && (
                   <video ref={videoRef} muted playsInline src={source === "video" ? mediaUrl ?? undefined : undefined}
                     onLoadedData={source === "video" ? onVideoReady : undefined} controls={source === "video"} />
@@ -218,15 +303,6 @@ export default function Detect() {
                 <canvas ref={canvasRef} />
               </div>
             </div>
-
-            {hasMedia && (
-              <div className="stage__status" aria-live="polite">
-                {eng.status === "loading" && <span className="pill">Loading model…</span>}
-                {results.length > 0 && <span className="pill num">{results.length} {results.length === 1 ? "person" : "people"}</span>}
-                {red > 0 && <span className="pill pill--stop num">{red} non-compliant</span>}
-                {savedAt && Date.now() - savedAt < 4000 && <span className="pill pill--amber">Violation logged</span>}
-              </div>
-            )}
 
             {!hasMedia && (
               <div className="stage__empty">
@@ -273,28 +349,64 @@ export default function Detect() {
         <aside>
           <section className="panel">
             <h2>Required PPE</h2>
-            <p className="panel__hint">Any worker without all selected items is flagged non-compliant.</p>
+            <p className="panel__hint">A worker who fails any selected check is flagged non-compliant. Helmet colour is read for every helmet.</p>
             <div className="gear-list">
               {PPE_ITEMS.map((p) => {
-                const on = required.includes(p.id);
+                const can = supported(p.id);
+                const on = required.includes(p.id) && can;
                 return (
-                  <label key={p.id} className="gear-toggle">
-                    <input type="checkbox" checked={on} onChange={() => toggle(p.id)} />
+                  <label key={p.id} className={`gear-toggle${can ? "" : " is-unavailable"}`}>
+                    <input type="checkbox" checked={on} disabled={!can} onChange={() => toggle(p.id)} />
                     <PpeSign id={p.id} size={36} tone={on ? "default" : "muted"} />
-                    <span className="gear-toggle__text">{p.label}</span>
+                    <span className="gear-toggle__text">{p.label}{!can && <small>Needs a model trained with this class</small>}</span>
                   </label>
                 );
               })}
             </div>
           </section>
 
-          <section className="panel">
-            <h2>Current frame</h2>
-            <div className="tally" style={{ marginTop: 10 }}>
-              <div><b className="num">{results.length}</b><span>People</span></div>
-              <div className="is-ok"><b className="num">{ok}</b><span>Compliant</span></div>
-              <div className="is-stop"><b className="num">{red}</b><span>Non-compliant</span></div>
+          <section className="panel crew">
+            <div className="crew__head">
+              <h2>Workers in view</h2>
+              {results.length > 0 && (assessed
+                ? <span className="crew__score num"><b className={red ? "is-stop" : "is-ok"}>{ok}</b>/{results.length} compliant</span>
+                : <span className="crew__score num"><b>{results.length}</b> detected</span>)}
             </div>
+            {results.length > 0 && (
+              <div className="crew__bar" role="group" aria-label="Workers">
+                {results.map((r, i) => (
+                  <button key={i} aria-label={`Select ${r.tag}`} aria-pressed={selected === i} onClick={() => select(i)}
+                    style={{ background: COLORS[r.status] }} />
+                ))}
+              </div>
+            )}
+            {results.length === 0 ? (
+              <p className="crew__empty">{hasMedia ? "No workers detected in this frame." : "Start a camera or upload a photo or video. Each worker appears here with their PPE checks."}</p>
+            ) : (
+              <ul className="crew__list">
+                {results.map((r, i) => (
+                  <li key={i}>
+                    <button className={`crew__row is-${r.status}`} aria-pressed={selected === i} onClick={() => select(i)}>
+                      <span className="crew__tag num">{r.tag}</span>
+                      <span className="crew__helmet">
+                        {r.helmetColor
+                          ? <><i style={{ background: r.helmetColor.hex }} />{r.helmetColor.name} helmet</>
+                          : r.helmet ? <>Helmet</> : <span className="crew__muted">No helmet seen</span>}
+                      </span>
+                      <span className="crew__checks">
+                        {r.status === "unknown"
+                          ? <span className="crew__muted">Not assessed</span>
+                          : active.map((id) => {
+                            const pass = r.worn.includes(id);
+                            return <span key={id} title={pass ? PPE_BY_ID[id].label : PPE_BY_ID[id].violation}>
+                              <PpeSign id={id} size={24} tone={pass ? "ok" : "stop"} /></span>;
+                          })}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
             {eng.engine && (
               <p className="engine-line">
                 Model: {eng.engine.name}.
