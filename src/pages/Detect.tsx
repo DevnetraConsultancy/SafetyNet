@@ -4,7 +4,7 @@ import { classifyHelmetColor, shellRegion } from "../../shared/helmetColor";
 import { PpeSign } from "../components/PpeSign";
 import { IconCamera, IconImage, IconVideo } from "../components/Icons";
 import { getEngine, type Engine, type Frame } from "../lib/detector";
-import { COLORS, drawResults, workerAt, type Worker } from "../lib/draw";
+import { COLORS, drawResults, setIconReadyHandler, workerAt, type Worker } from "../lib/draw";
 import { api } from "../lib/api";
 
 type Source = "camera" | "image" | "video";
@@ -125,7 +125,7 @@ export default function Detect() {
   /** Turn detections into workers, keep the selection on the same person, and draw. */
   function show(dets: Detection[], frame: Frame, ppeAware: boolean): Worker[] {
     const res: Worker[] = evaluateCompliance(dets, requiredRef.current, { ppeAware }).map((r, i) => ({
-      ...r, tag: `P${i + 1}`, helmetColor: r.helmet ? helmetColour(frame, r.helmet) : null,
+      ...r, tag: `Person ${i + 1}`, helmetColor: r.helmet ? helmetColour(frame, r.helmet) : null,
     }));
     let sel: number | null = null;
     if (selBoxRef.current) {
@@ -135,7 +135,7 @@ export default function Detect() {
     }
     workersRef.current = res;
     const canvas = canvasRef.current;
-    if (canvas) drawResults(canvas.getContext("2d")!, res, sel);
+    if (canvas) drawResults(canvas.getContext("2d")!, res, sel, requiredRef.current);
     setResults(res);
     setSelected(sel);
     return res;
@@ -147,7 +147,7 @@ export default function Detect() {
     selBoxRef.current = next != null ? workersRef.current[next].box : null;
     setSelected(next);
     const canvas = canvasRef.current;
-    if (canvas) drawResults(canvas.getContext("2d")!, workersRef.current, next);
+    if (canvas) drawResults(canvas.getContext("2d")!, workersRef.current, next, requiredRef.current);
   }
 
   function onStageClick(e: React.MouseEvent<HTMLDivElement>) {
@@ -158,6 +158,15 @@ export default function Detect() {
     const i = workerAt(workersRef.current, x, y);
     if (i != null || selBoxRef.current) select(i);
   }
+
+  // Icons load once; redraw a still photo when they arrive.
+  useEffect(() => {
+    setIconReadyHandler(() => {
+      const c = canvasRef.current;
+      if (c && workersRef.current.length) drawResults(c.getContext("2d")!, workersRef.current, (() => { const k = workersRef.current.findIndex((w) => w.box === selBoxRef.current); return k < 0 ? null : k; })(), requiredRef.current);
+    });
+    return () => setIconReadyHandler(null);
+  }, []);
 
   // For a still photo, changing the required PPE re-checks the same detections at once.
   const activeKey = active.join(",");
@@ -387,7 +396,7 @@ export default function Detect() {
                 {results.map((r, i) => (
                   <li key={i}>
                     <button className={`crew__row is-${r.status}`} aria-pressed={selected === i} onClick={() => select(i)}>
-                      <span className="crew__tag num">{r.tag}</span>
+                      <span className="crew__tag num">{r.tag.replace("Person ", "P")}</span>
                       <span className="crew__helmet">
                         {r.helmetColor
                           ? <><i style={{ background: r.helmetColor.hex }} />{r.helmetColor.name} helmet</>
