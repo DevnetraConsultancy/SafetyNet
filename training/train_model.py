@@ -37,10 +37,17 @@ def main(settings_path: str) -> None:
     ann = (Path(s["dataset_dir"]) / "train" / "_annotations.coco.json").read_bytes()
     run_key = {"model_size": s["model_size"], "classes": CLASSES, "data": hashlib.sha1(ann).hexdigest()}
     key_file = ckpt / "run.json"
-    if any(ckpt.iterdir()) and (not key_file.exists() or json.loads(key_file.read_text()) != run_key):
-        old = ckpt.with_name(f"{ckpt.name}_old_{time.strftime('%Y%m%d_%H%M%S')}")
-        shutil.move(str(ckpt), old)
-        print("Settings or data changed: earlier checkpoints moved to", old, flush=True)
+    finished = ckpt / "finished.txt"  # written when a run completes, so the next run starts fresh
+    changed = not key_file.exists() or json.loads(key_file.read_text()) != run_key
+    if any(ckpt.iterdir()) and (changed or finished.exists()):
+        if changed:
+            old = ckpt.with_name(f"{ckpt.name}_old_{time.strftime('%Y%m%d_%H%M%S')}")
+            shutil.move(str(ckpt), old)
+            print("Settings or data changed: earlier checkpoints moved to", old, flush=True)
+        else:
+            # Its best weights and model zip are already saved, so free the Drive space.
+            shutil.rmtree(ckpt)
+            print("The last run had finished: starting a new run (old checkpoints removed).", flush=True)
         ckpt.mkdir(parents=True)
     key_file.write_text(json.dumps(run_key))
 
@@ -48,15 +55,30 @@ def main(settings_path: str) -> None:
         resume = ckpt / "last.ckpt"  # written after every epoch
         if resume.exists():
             print("Resuming from", resume, flush=True)
-        model = Model(**({"pretrain_weights": None} if s.get("no_pretrained") else {}))
+        init = s.get("init_weights")
+        if s.get("no_pretrained"):
+            model = Model(pretrain_weights=None)
+        elif init and Path(init).is_file() and not resume.exists():
+            # Fine-tune: start from the previous SafetyNet model instead of the general COCO model.
+            print("Starting from earlier SafetyNet weights:", init, flush=True)
+            model = Model(pretrain_weights=init)
+        else:
+            model = Model()
         model.train(
             dataset_dir=s["dataset_dir"], epochs=s["epochs"], batch_size=s["batch_size"],
             grad_accum_steps=max(1, 16 // s["batch_size"]), output_dir=str(ckpt), aug_config=AUGMENT,
-            early_stopping=True, early_stopping_patience=12, tensorboard=False,
+            early_stopping=True, early_stopping_patience=s.get("patience", 12), tensorboard=False,
             resume=str(resume) if resume.exists() else None,
         )
+        finished.write_text(time.strftime("%Y-%m-%d %H:%M:%S"))
 
-    best = Model(pretrain_weights=str(ckpt / "checkpoint_best_total.pth"))
+    best_pth = ckpt / "checkpoint_best_total.pth"
+    if s.get("save_best_to"):
+        # Keep these weights (in Google Drive when it is connected) so the next run can start from them.
+        Path(s["save_best_to"]).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(best_pth, s["save_best_to"])
+        print("Best weights saved for next time:", s["save_best_to"], flush=True)
+    best = Model(pretrain_weights=str(best_pth))
     assert list(best.class_names) == CLASSES, best.class_names
     onnx_path = best.export(output_dir=str(export_dir))
     if not onnx_path or not Path(str(onnx_path)).is_file():

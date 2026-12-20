@@ -47,7 +47,9 @@ CONSTRUCTION_PPE_MAP = {
 }
 
 # SH17 (sh17.yaml order): keep person, helmet, shoes, safety-vest; drop body parts and other PPE.
-SH17_MAP = {0: "person", 10: "helmet", 14: "shoes", 15: "vest", 16: "vest"}  # 15 safety-suit = PPE kit / coverall, counted as "vest / PPE kit"
+SH17_MAP = {0: "person", 10: "helmet", 12: "_head", 14: "shoes", 15: "vest", 16: "vest"}  # 15 safety-suit = PPE kit / coverall, counted as "vest / PPE kit"
+# SH17 boxes every head. A head with no helmet on it becomes "no_helmet" (see derive_no_helmet), which gives the
+# model thousands of real bare-head examples from factories.
 
 # Common class names in public PPE datasets (e.g. Roboflow Universe "Construction Site Safety") -> SafetyNet class.
 # Matching is case-insensitive and ignores spaces, dashes and underscores.
@@ -57,6 +59,7 @@ NAME_MAP = {
     "nohelmet": "no_helmet", "nohardhat": "no_helmet", "head": "no_helmet",
     "vest": "vest", "safetyvest": "vest", "reflectivevest": "vest", "jacket": "vest",
     "safetysuit": "vest", "coverall": "vest", "coveralls": "vest", "ppekit": "vest", "boilersuit": "vest",
+    "reflectivejacket": "vest", "hivis": "vest", "hivisvest": "vest", "highvisibilityvest": "vest",
     "novest": "no_vest", "nosafetyvest": "no_vest",
     "shoes": "shoes", "boots": "shoes", "safetyshoes": "shoes", "safetyboot": "shoes", "safetyboots": "shoes",
     "noshoes": "no_shoes", "noboots": "no_shoes",
@@ -107,6 +110,72 @@ def read_yolo(root: Path, class_map: dict[int, str | None], name: str) -> list[I
         items.append(it)
     print(f"{name}: {len(items)} images, {sum(len(i.boxes) for i in items)} boxes")
     return items
+
+
+def iou(a: tuple, b: tuple) -> float:
+    ax, ay, aw, ah = a; bx, by, bw, bh = b
+    ix = max(0.0, min(ax + aw, bx + bw) - max(ax, bx)); iy = max(0.0, min(ay + ah, by + bh) - max(ay, by))
+    inter = ix * iy
+    union = aw * ah + bw * bh - inter
+    return inter / union if union > 0 else 0.0
+
+
+def overlap_of(a: tuple, b: tuple) -> float:
+    """Share of box a that lies inside box b."""
+    ax, ay, aw, ah = a; bx, by, bw, bh = b
+    ix = max(0.0, min(ax + aw, bx + bw) - max(ax, bx)); iy = max(0.0, min(ay + ah, by + bh) - max(ay, by))
+    return ix * iy / (aw * ah) if aw * ah > 0 else 0.0
+
+
+def derive_no_helmet(items: list[Item]) -> int:
+    """Turn "_head" boxes into no_helmet when no helmet box covers that head; drop the rest."""
+    added = 0
+    for it in items:
+        helmets = [b[1:] for b in it.boxes if b[0] == "helmet"]
+        keep = []
+        for b in it.boxes:
+            if b[0] != "_head":
+                keep.append(b)
+            elif not any(overlap_of(h, b[1:]) > 0.3 or overlap_of(b[1:], h) > 0.3 for h in helmets):
+                keep.append(("no_helmet", *b[1:]))
+                added += 1
+        it.boxes = keep
+    return added
+
+
+def apply_people(items: list[Item], root: Path) -> None:
+    """Add people found by autolabel_people.py (root/_people.json), skipping ones the dataset already boxes."""
+    f = root / "_people.json"
+    if not f.exists():
+        return
+    found = json.loads(f.read_text())
+    added = 0
+    for it in items:
+        try:
+            key = it.image.relative_to(root).as_posix()
+        except ValueError:
+            continue
+        have = [b[1:] for b in it.boxes if b[0] == "person"]
+        for box in found.get(key, []):
+            if all(iou(tuple(box), h) < 0.5 for h in have):
+                it.boxes.append(("person", *box))
+                added += 1
+    print(f"  + {added} people added by the person auto-labeller")
+
+
+def yolo_names(root: Path) -> list[str] | None:
+    """Class names from a YOLO data.yaml anywhere under root."""
+    import yaml
+    for y in sorted(root.rglob("*.yaml")):
+        try:
+            names = (yaml.safe_load(y.read_text()) or {}).get("names")
+        except Exception:
+            continue
+        if isinstance(names, dict):
+            names = [names[k] for k in sorted(names)]
+        if isinstance(names, list) and names:
+            return [str(n) for n in names]
+    return None
 
 
 def read_yolo_anywhere(root: Path, class_map: dict[int, str], name: str) -> list[Item]:
@@ -263,6 +332,8 @@ def main() -> None:
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--construction-ppe", type=Path, help="folder with images/ and labels/")
     ap.add_argument("--sh17", type=Path, help="SH17 folder (Kaggle mugheesahmad/sh17-dataset-for-ppe-detection)")
+    ap.add_argument("--yolo", action="append", default=[],
+                    help="YOLO dataset folder, class names from its data.yaml; FOLDER::name1,name2,... gives names to use if there is none (repeatable)")
     ap.add_argument("--voc", type=Path, action="append", default=[], help="Pascal VOC folder (repeatable)")
     ap.add_argument("--coco", type=Path, action="append", default=[], help="extra COCO folder (repeatable)")
     ap.add_argument("--coco-split-root", type=Path, action="append", default=[],
@@ -276,9 +347,26 @@ def main() -> None:
     if a.construction_ppe:
         items += read_yolo(a.construction_ppe, CONSTRUCTION_PPE_MAP, "Construction-PPE")
     if a.sh17:
-        items += read_yolo_anywhere(a.sh17, SH17_MAP, "SH17")
+        part = read_yolo_anywhere(a.sh17, SH17_MAP, "SH17")
+        print(f"  + {derive_no_helmet(part)} bare heads (no_helmet) found by comparing heads with helmets")
+        apply_people(part, a.sh17)
+        items += part
+    for spec in a.yolo:
+        folder, _, given = spec.partition("::")
+        root = Path(folder)
+        names = yolo_names(root) or (given.split(",") if given else None)  # the dataset's own data.yaml wins
+        if not names:
+            print(f"Skipped {root}: no data.yaml with class names found")
+            continue
+        cmap = {i: c for i, n in enumerate(names) if (c := normalise(n))}
+        print(f"{root.name}: classes used -> " + ", ".join(f"{names[i]}={c}" for i, c in cmap.items()))
+        part = read_yolo_anywhere(root, cmap, f"YOLO {root.name}")
+        apply_people(part, root)
+        items += part
     for v in a.voc:
-        items += read_voc(v, f"VOC {v.name}")
+        part = read_voc(v, f"VOC {v.name}")
+        apply_people(part, v)
+        items += part
     for c in a.coco:
         items += read_coco(c, f"COCO {c.name}")
     for root in a.coco_split_root:
