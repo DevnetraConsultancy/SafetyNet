@@ -42,7 +42,10 @@ def main(settings_path: str) -> None:
                "data": hashlib.sha1(json.dumps(photos).encode()).hexdigest()}
     key_file = ckpt / "run.json"
     finished = ckpt / "finished.txt"  # written when a run completes, so the next run starts fresh
-    changed = not key_file.exists() or json.loads(key_file.read_text()) != run_key
+    # Runs started before 2026-12-20 20:00 UTC stored a key made from the exact annotation bytes.
+    old_key = dict(run_key, data=hashlib.sha1(
+        (Path(s["dataset_dir"]) / "train" / "_annotations.coco.json").read_bytes()).hexdigest())
+    changed = not key_file.exists() or json.loads(key_file.read_text()) not in (run_key, old_key)
     if any(ckpt.iterdir()) and (changed or finished.exists()):
         if changed:
             old = ckpt.with_name(f"{ckpt.name}_old_{time.strftime('%Y%m%d_%H%M%S')}")
