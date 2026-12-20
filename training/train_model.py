@@ -34,8 +34,12 @@ def main(settings_path: str) -> None:
 
     # Resume only a run with the same model size and the same training data. Otherwise keep the old
     # checkpoints aside and start fresh (e.g. after changing MODEL_SIZE or adding a Lab export).
-    ann = (Path(s["dataset_dir"]) / "train" / "_annotations.coco.json").read_bytes()
-    run_key = {"model_size": s["model_size"], "classes": CLASSES, "data": hashlib.sha1(ann).hexdigest()}
+    # The key uses the photo list (not exact boxes), so tiny differences from re-running the person
+    # auto-labeller on a new Colab machine do not throw away a half-finished run.
+    ann = json.loads((Path(s["dataset_dir"]) / "train" / "_annotations.coco.json").read_text())
+    photos = sorted((i["file_name"], i.get("width"), i.get("height")) for i in ann["images"])
+    run_key = {"model_size": s["model_size"], "classes": CLASSES,
+               "data": hashlib.sha1(json.dumps(photos).encode()).hexdigest()}
     key_file = ckpt / "run.json"
     finished = ckpt / "finished.txt"  # written when a run completes, so the next run starts fresh
     changed = not key_file.exists() or json.loads(key_file.read_text()) != run_key
