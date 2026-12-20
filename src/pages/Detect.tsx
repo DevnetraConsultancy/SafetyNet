@@ -3,7 +3,7 @@ import { CHECK_CLASS, PPE_BY_ID, PPE_ITEMS, evaluateCompliance, iou, type Box, t
 import { classifyHelmetColor, shellRegion } from "../../shared/helmetColor";
 import { PpeSign } from "../components/PpeSign";
 import { IconCamera, IconImage, IconVideo } from "../components/Icons";
-import { getEngine, type Engine, type Frame } from "../lib/detector";
+import { getEngine, onLoadProgress, type Engine, type Frame, type LoadProgress } from "../lib/detector";
 import { COLORS, drawResults, setIconReadyHandler, workerAt, type Worker } from "../lib/draw";
 import { api } from "../lib/api";
 
@@ -62,6 +62,10 @@ export default function Detect() {
 
   useEffect(() => { localStorage.setItem(STORE_KEY, JSON.stringify(required)); }, [required]);
 
+  const [loadP, setLoadP] = useState<LoadProgress | null>(null);
+  const [camOn, setCamOn] = useState(false);
+  useEffect(() => onLoadProgress(setLoadP), []);
+
   const ensureEngine = useCallback(async () => {
     if (eng.engine) return eng.engine;
     setEng({ status: "loading" });
@@ -79,11 +83,14 @@ export default function Detect() {
     loopRef.current++;
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
+    setCamOn(false);
     if (videoRef.current) { videoRef.current.pause(); videoRef.current.srcObject = null; }
     setRunning(false);
   }, []);
 
   useEffect(() => stopAll, [stopAll]);
+  // Start loading the model as soon as the page opens, so it is usually ready before the camera starts.
+  useEffect(() => { void ensureEngine().catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Save a red moment: screenshot (frame + boxes) and details go to the event log. */
   const saveEvent = useCallback(async (frame: Frame, res: Worker[], src: Source) => {
@@ -198,15 +205,16 @@ export default function Detect() {
     stopAll();
     setMediaUrl(null);
     try {
-      const [engine, stream] = await Promise.all([
-        ensureEngine(),
-        navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } }, audio: false }),
-      ]);
+      // Show the camera at once; detection starts as soon as the model is ready.
+      const enginePromise = ensureEngine();
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } }, audio: false });
       streamRef.current = stream;
+      setCamOn(true);
       const v = videoRef.current!;
       v.srcObject = stream;
       await v.play();
-      void runVideoLoop(engine, "camera");
+      const engine = await enginePromise;
+      if (streamRef.current === stream) void runVideoLoop(engine, "camera");
     } catch (e) {
       const name = (e as DOMException).name;
       setError(name === "NotAllowedError"
@@ -270,7 +278,10 @@ export default function Detect() {
   const assessed = results.length > 0 && results.every((r) => r.status !== "unknown");
   const showVideo = source === "camera" || (source === "video" && mediaUrl);
   const showImage = source === "image" && mediaUrl;
-  const hasMedia = (source === "camera" && running) || !!mediaUrl;
+  const hasMedia = (source === "camera" && (running || camOn)) || !!mediaUrl;
+  const loadingText = loadP?.stage === "download" && loadP.loaded != null
+    ? `Downloading PPE model${loadP.total ? ` ${Math.floor((loadP.loaded / loadP.total) * 100)}% (${(loadP.loaded / 1048576).toFixed(0)} of ${(loadP.total / 1048576).toFixed(0)} MB)` : "…"} · one time only`
+    : loadP?.stage === "prepare" ? "Preparing PPE model…" : "Loading PPE model…";
 
   return (
     <>
@@ -285,7 +296,7 @@ export default function Detect() {
         <div>
             {hasMedia && (
               <div className="stage-head" aria-live="polite">
-                {eng.status === "loading" && <span className="pill">Loading model…</span>}
+                {eng.status === "loading" && <span className="pill">{loadingText}</span>}
                 {results.length > 0 && (assessed ? (
                   <span className={`pill pill--summary num ${red ? "pill--stop" : "pill--ok"}`}>
                     <b>{ok}/{results.length}</b> compliant
@@ -319,9 +330,10 @@ export default function Detect() {
                   <>
                     <h2>Live camera</h2>
                     <p>The browser will request camera permission. Inference runs on this device; video is not uploaded.</p>
-                    <button className="btn btn--primary" onClick={startCamera} disabled={eng.status === "loading"}>
-                      <IconCamera /> {eng.status === "loading" ? "Loading model…" : "Start camera"}
+                    <button className="btn btn--primary" onClick={startCamera}>
+                      <IconCamera /> Start camera
                     </button>
+                    {eng.status === "loading" && <p className="stage__note" role="status">{loadingText}</p>}
                   </>
                 )}
                 {source !== "camera" && (

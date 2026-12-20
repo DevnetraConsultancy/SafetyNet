@@ -58,14 +58,68 @@ interface RfDetrConfig {
 }
 
 const BASE = "/models/ppe/";
+const MODEL_CACHE = "sn-models-v1";
+
+/** Loading progress, shown on the Live monitoring page. bytes are undefined while the model is read from this device. */
+export interface LoadProgress { stage: "download" | "prepare"; loaded?: number; total?: number }
+const listeners = new Set<(p: LoadProgress) => void>();
+export function onLoadProgress(fn: (p: LoadProgress) => void) { listeners.add(fn); return () => { listeners.delete(fn); }; }
+const report = (p: LoadProgress) => listeners.forEach((fn) => fn(p));
+
+/**
+ * Model bytes, kept on this device after the first download (Cache Storage survives browser restarts,
+ * unlike the normal HTTP cache, which may drop a file this large). Only the newest model is kept.
+ */
+async function modelBytes(url: string): Promise<Uint8Array> {
+  const abs = new URL(url, location.href).href;
+  const cache = "caches" in self ? await caches.open(MODEL_CACHE).catch(() => null) : null;
+  const hit = await cache?.match(abs);
+  if (hit) {
+    report({ stage: "prepare" });
+    return new Uint8Array(await hit.arrayBuffer());
+  }
+  const res = await fetch(abs, { credentials: "same-origin" });
+  if (!res.ok || !res.body) throw new Error(`Model download failed (error ${res.status}).`);
+  const total = Number(res.headers.get("content-length")) || undefined;
+  const buf = new Uint8Array(total ?? 0);
+  const chunks: Uint8Array[] = [];
+  let loaded = 0, last = 0;
+  const reader = res.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (total && loaded + value.length <= total) buf.set(value, loaded); else chunks.push(value);
+    loaded += value.length;
+    if (loaded - last > 512 * 1024) { last = loaded; report({ stage: "download", loaded, total }); }
+  }
+  let bytes = buf;
+  if (!total || chunks.length) {
+    bytes = new Uint8Array(loaded);
+    let o = 0;
+    if (total) { bytes.set(buf.subarray(0, Math.min(total, loaded)), 0); o = Math.min(total, loaded); }
+    for (const c of chunks) { bytes.set(c, o); o += c.length; }
+  }
+  report({ stage: "prepare" });
+  if (cache) {
+    try {
+      for (const k of await cache.keys()) if (k.url !== abs) await cache.delete(k);
+      await cache.put(abs, new Response(bytes, { headers: { "content-type": "application/octet-stream" } }));
+      void navigator.storage?.persist?.();
+    } catch { /* storage full or private mode: the model still works, it just downloads again next time */ }
+  }
+  return bytes;
+}
 
 async function loadRfDetr(cfg: RfDetrConfig, base: string): Promise<Engine> {
   const ort = await import("onnxruntime-web");
   ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
-  const session = await ort.InferenceSession.create(base + (cfg.model ?? "model.onnx"), {
-    executionProviders: ["webgpu", "wasm"],
-  });
+  const bytes = await modelBytes(base + (cfg.model ?? "model.onnx"));
+  const session = await ort.InferenceSession.create(bytes, { executionProviders: ["webgpu", "wasm"] });
   const S = cfg.inputSize;
+  // Warm-up run: the GPU compiles its programs on the first run, so do it now instead of on the first camera frame.
+  try {
+    await session.run({ [session.inputNames[0]]: new ort.Tensor("float32", new Float32Array(3 * S * S), [1, 3, S, S]) });
+  } catch { /* the real first frame will report any problem */ }
   const mean = cfg.mean ?? [0.485, 0.456, 0.406];
   const std = cfg.std ?? [0.229, 0.224, 0.225];
   const canvas = document.createElement("canvas");

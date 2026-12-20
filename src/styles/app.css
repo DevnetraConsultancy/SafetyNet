@@ -214,6 +214,7 @@ button, input, select { font: inherit; color: inherit; }
 .stage__empty { color: #B5C0C6; text-align: center; display: grid; gap: 14px; justify-items: center; padding: 24px; position: relative; }
 .stage__empty h2 { color: #fff; font-size: 26px; }
 .stage__empty p { max-width: 40ch; }
+.stage__empty .stage__note { font-size: 14px; color: var(--yellow); }
 .stage-head { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; min-height: 34px; margin-bottom: 8px; }
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 3px; background: rgba(28, 34, 38, .82); color: #fff; font: 600 14px/1 var(--font-display); }
 .pill--ok { background: var(--safe); }
