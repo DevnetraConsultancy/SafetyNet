@@ -16,5 +16,6 @@ export default defineConfig({
   define: { __BUILD_TIME__: JSON.stringify(new Date().toISOString()) },
   server: { proxy: { "/api": "http://localhost:8787" } },
   optimizeDeps: { exclude: ["onnxruntime-web"] },
+  worker: { format: "es" },
   build: { chunkSizeWarningLimit: 1000 },
 });

@@ -10,7 +10,9 @@ import { api } from "../lib/api";
 type Source = "camera" | "image" | "video";
 type EngineState = { status: "idle" | "loading" | "ready" | "error"; engine?: Engine; error?: string };
 
-const SAVE_GAP_MS = 15_000; // at most one saved red event per 15 s while a camera or video runs
+const SAVE_GAP_MS = 15_000;
+// Shortest pause between two checks of a live video: about 4 checks a second on a computer, 2 on a phone.
+const MIN_GAP_MS = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 500 : 250; // at most one saved red event per 15 s while a camera or video runs
 const STORE_KEY = "sn.requiredPpe";
 
 function loadRequired(): PpeId[] {
@@ -188,15 +190,29 @@ export default function Detect() {
     const video = videoRef.current!;
     setRunning(true);
     while (loopRef.current === id) {
+      // Paused while the tab is hidden: no work in the background.
+      if (document.hidden) {
+        await new Promise((r) => document.addEventListener("visibilitychange", r, { once: true }));
+        continue;
+      }
+      let busy = 0;
       if (video.readyState >= 2 && !video.paused && !video.ended) {
-        const res = await analyse(engine, video, video.videoWidth, video.videoHeight);
-        if (res.some((r) => r.status === "missing") && Date.now() - lastSaveRef.current > SAVE_GAP_MS) {
-          lastSaveRef.current = Date.now();
-          void saveEvent(video, res, src);
+        const t0 = performance.now();
+        try {
+          const res = await analyse(engine, video, video.videoWidth, video.videoHeight);
+          if (res.some((r) => r.status === "missing") && Date.now() - lastSaveRef.current > SAVE_GAP_MS) {
+            lastSaveRef.current = Date.now();
+            void saveEvent(video, res, src);
+          }
+        } catch (e) {
+          console.warn("Frame skipped:", e);
         }
+        busy = performance.now() - t0;
       }
       if (video.ended) break;
-      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      // Rest at least as long as the last check took (the processor or graphics card is never busy more than
+      // half the time), and never more than a few checks per second. PPE does not change faster than that.
+      await new Promise((r) => setTimeout(r, Math.max(MIN_GAP_MS, busy)));
     }
     if (loopRef.current === id) setRunning(false);
   }, [analyse, saveEvent]);
@@ -432,7 +448,7 @@ export default function Detect() {
             )}
             {eng.engine && (
               <p className="engine-line">
-                Model: {eng.engine.name}.
+                Model: {eng.engine.name}{eng.engine.backend ? ` · running on the ${eng.engine.backend === "webgpu" ? "graphics card" : "processor"}` : ""}.
                 {!eng.engine.ppeAware && " This baseline detects persons only; PPE status shows amber until the trained PPE model is deployed."}
               </p>
             )}
