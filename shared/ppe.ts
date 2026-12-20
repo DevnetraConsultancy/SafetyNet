@@ -42,6 +42,7 @@ export interface PersonResult {
   status: PersonStatus;
   missing: PpeId[];   // checks this worker failed (gear not seen, or phone seen)
   worn: PpeId[];      // checks this worker passed
+  unseen: PpeId[];    // checks that could not be judged: that body part is outside the picture
   helmet?: Box;       // best helmet box on this worker, used to read its colour
 }
 
@@ -78,7 +79,7 @@ function grow(b: Box, f: number): Box {
 export function evaluateCompliance(
   detections: Detection[],
   required: PpeId[],
-  opts: { ppeAware: boolean; minScore?: number } = { ppeAware: true },
+  opts: { ppeAware: boolean; minScore?: number; frame?: { w: number; h: number } } = { ppeAware: true },
 ): PersonResult[] {
   const minScore = opts.minScore ?? 0.4;
   const dets = detections.filter((d) => d.score >= minScore);
@@ -92,15 +93,28 @@ export function evaluateCompliance(
     const helmetDet = mine.filter((g) => g.label === "helmet").sort((a, b) => b.score - a.score)[0];
     const helmet = helmetDet && { x: helmetDet.x, y: helmetDet.y, w: helmetDet.w, h: helmetDet.h };
     if (!opts.ppeAware || required.length === 0) {
-      return { box, score: p.score, status: required.length === 0 ? "ok" : "unknown", missing: [], worn: [], helmet };
+      return { box, score: p.score, status: required.length === 0 ? "ok" : "unknown", missing: [], worn: [], unseen: [], helmet };
     }
+    // A body part cut off by the picture edge cannot be judged: feet below the bottom edge (a webcam
+    // shows head and shoulders), head above the top edge. Only when the model saw neither the item
+    // nor its "no_" version there.
+    const edge = opts.frame ? Math.max(4, opts.frame.h * 0.02) : -1;
+    const cutBottom = edge > 0 && p.y + p.h >= opts.frame!.h - edge;
+    const cutTop = edge > 0 && p.y <= edge;
     const worn: PpeId[] = [];
     const missing: PpeId[] = [];
+    const unseen: PpeId[] = [];
     for (const item of required) {
       const seen = mine.some((g) => g.label === CHECK_CLASS[item]);
+      const seenNo = mine.some((g) => g.label === `no_${item}`);
+      if (!seen && !seenNo && ((item === "shoes" && cutBottom) || (item === "helmet" && cutTop && p.h > p.w * 1.2))) {
+        unseen.push(item);
+        continue;
+      }
       const pass = PPE_BY_ID[item].rule === "prohibit" ? !seen : seen && !mine.some((g) => g.label === `no_${item}`);
       (pass ? worn : missing).push(item);
     }
-    return { box, score: p.score, status: missing.length ? "missing" : "ok", missing, worn, helmet };
+    const status: PersonStatus = missing.length ? "missing" : unseen.length ? "unknown" : "ok";
+    return { box, score: p.score, status, missing, worn, unseen, helmet };
   });
 }

@@ -47,7 +47,7 @@ CONSTRUCTION_PPE_MAP = {
 }
 
 # SH17 (sh17.yaml order): keep person, helmet, shoes, safety-vest; drop body parts and other PPE.
-SH17_MAP = {0: "person", 10: "helmet", 14: "shoes", 16: "vest"}
+SH17_MAP = {0: "person", 10: "helmet", 14: "shoes", 15: "vest", 16: "vest"}  # 15 safety-suit = PPE kit / coverall, counted as "vest / PPE kit"
 
 # Common class names in public PPE datasets (e.g. Roboflow Universe "Construction Site Safety") -> SafetyNet class.
 # Matching is case-insensitive and ignores spaces, dashes and underscores.
@@ -56,6 +56,7 @@ NAME_MAP = {
     "helmet": "helmet", "hardhat": "helmet", "hard-hat": "helmet", "safetyhelmet": "helmet",
     "nohelmet": "no_helmet", "nohardhat": "no_helmet", "head": "no_helmet",
     "vest": "vest", "safetyvest": "vest", "reflectivevest": "vest", "jacket": "vest",
+    "safetysuit": "vest", "coverall": "vest", "coveralls": "vest", "ppekit": "vest", "boilersuit": "vest",
     "novest": "no_vest", "nosafetyvest": "no_vest",
     "shoes": "shoes", "boots": "shoes", "safetyshoes": "shoes", "safetyboot": "shoes", "safetyboots": "shoes",
     "noshoes": "no_shoes", "noboots": "no_shoes",

@@ -57,3 +57,23 @@ describe("worker order and helmet box", () => {
     expect(r[0].helmet).toBeUndefined();
   });
 });
+
+describe("body parts outside the picture", () => {
+  const frame = { w: 640, h: 480 };
+  const webcam = { label: "person", score: 0.9, x: 150, y: 60, w: 340, h: 420 }; // reaches the bottom edge
+  it("does not fail footwear when the feet are cut off", () => {
+    const r = evaluateCompliance([webcam, { label: "helmet", score: 0.8, x: 250, y: 60, w: 120, h: 70 }], ["helmet", "shoes"], { ppeAware: true, frame });
+    expect(r[0].unseen).toEqual(["shoes"]);
+    expect(r[0].missing).toEqual([]);
+    expect(r[0].status).toBe("unknown");
+  });
+  it("still fails a visible violation", () => {
+    const r = evaluateCompliance([webcam], ["helmet", "shoes"], { ppeAware: true, frame });
+    expect(r[0].missing).toEqual(["helmet"]);
+    expect(r[0].status).toBe("missing");
+  });
+  it("judges footwear normally when the whole body is in view", () => {
+    const r = evaluateCompliance([person], ["shoes"], { ppeAware: true, frame: { w: 640, h: 600 } });
+    expect(r[0].missing).toEqual(["shoes"]);
+  });
+});

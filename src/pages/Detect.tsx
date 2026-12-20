@@ -131,7 +131,8 @@ export default function Detect() {
 
   /** Turn detections into workers, keep the selection on the same person, and draw. */
   function show(dets: Detection[], frame: Frame, ppeAware: boolean): Worker[] {
-    const res: Worker[] = evaluateCompliance(dets, requiredRef.current, { ppeAware }).map((r, i) => ({
+    const res: Worker[] = evaluateCompliance(dets, requiredRef.current,
+      { ppeAware, frame: canvasRef.current ? { w: canvasRef.current.width, h: canvasRef.current.height } : undefined }).map((r, i) => ({
       ...r, tag: `Person ${i + 1}`, helmetColor: r.helmet ? helmetColour(frame, r.helmet) : null,
     }));
     let sel: number | null = null;
@@ -275,7 +276,8 @@ export default function Detect() {
 
   const ok = results.filter((r) => r.status === "ok").length;
   const red = results.filter((r) => r.status === "missing").length;
-  const assessed = results.length > 0 && results.every((r) => r.status !== "unknown");
+  // PPE is assessed when the model can see PPE (the person-only baseline cannot).
+  const assessed = results.length > 0 && !!eng.engine?.ppeAware && active.length > 0;
   const showVideo = source === "camera" || (source === "video" && mediaUrl);
   const showImage = source === "image" && mediaUrl;
   const hasMedia = (source === "camera" && (running || camOn)) || !!mediaUrl;
@@ -415,12 +417,12 @@ export default function Detect() {
                           : r.helmet ? <>Helmet</> : <span className="crew__muted">No helmet seen</span>}
                       </span>
                       <span className="crew__checks">
-                        {r.status === "unknown"
+                        {!assessed
                           ? <span className="crew__muted">Not assessed</span>
                           : active.map((id) => {
-                            const pass = r.worn.includes(id);
-                            return <span key={id} title={pass ? PPE_BY_ID[id].label : PPE_BY_ID[id].violation}>
-                              <PpeSign id={id} size={24} tone={pass ? "ok" : "stop"} /></span>;
+                            const pass = r.worn.includes(id), hidden = r.unseen.includes(id);
+                            return <span key={id} title={hidden ? `${PPE_BY_ID[id].short}: not visible in the picture` : pass ? PPE_BY_ID[id].label : PPE_BY_ID[id].violation}>
+                              <PpeSign id={id} size={24} tone={hidden ? "muted" : pass ? "ok" : "stop"} /></span>;
                           })}
                       </span>
                     </button>
