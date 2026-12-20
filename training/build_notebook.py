@@ -247,6 +247,10 @@ with zipfile.ZipFile("/content/safetynet-model.zip", "w", zipfile.ZIP_STORED) as
     for f in pkg.iterdir(): z.write(f, f.name)
 print(json.dumps({k: config[k] for k in ("name", "inputSize", "metrics")}, indent=2))
 from google.colab import files
+# Keep a second copy next to the checkpoints (Google Drive when SAVE_TO_DRIVE works), in case the browser download fails.
+backup = CKPT.parent / f"safetynet-model-{stamp}.zip"
+shutil.copy2("/content/safetynet-model.zip", backup)
+print("Backup copy:", backup)
 files.download("/content/safetynet-model.zip")
 """),
     md("Next: open the website → **Training Lab → Models → Upload model** and choose `safetynet-model.zip`."),
