@@ -326,10 +326,11 @@ function ModelsTab({ models, reload, setError }: { models: ModelRow[]; reload: (
     }
   }
 
-  async function activate(id: string) {
+  async function activate(id: string, force = false) {
     setError(null);
+    setConfirmId(null);
     try {
-      await api(`/models/${id}/activate`, { method: "POST" });
+      await api(`/models/${id}/activate`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ force }) });
       resetEngine();
       await reload();
     } catch (err) {
@@ -359,6 +360,7 @@ function ModelsTab({ models, reload, setError }: { models: ModelRow[]; reload: (
     }
   }
 
+  const [confirmId, setConfirmId] = useState<string | null>(null);
   const better = (m: ModelRow) => !active || active.id === m.id || active.map50_95 == null || (m.map50_95 != null && m.map50_95 >= active.map50_95);
 
   return (
@@ -366,7 +368,7 @@ function ModelsTab({ models, reload, setError }: { models: ModelRow[]; reload: (
       <div className="lab-toolbar">
         <button className="btn btn--primary" onClick={() => fileRef.current?.click()} disabled={!!progress}>{progress ?? "Upload model (.zip)"}</button>
         <input ref={fileRef} type="file" accept=".zip,application/zip" className="sr-only" onChange={upload} />
-        <p className="panel__hint" style={{ margin: 0 }}>A new model can be deployed only if its mAP on the test set is at least that of the active model.</p>
+        <p className="panel__hint" style={{ margin: 0 }}>Deploy a model when its mAP is at least that of the active model. An administrator can override this after review, for example when the models were scored on different test sets.</p>
       </div>
 
       {bar && (
@@ -405,11 +407,18 @@ function ModelsTab({ models, reload, setError }: { models: ModelRow[]; reload: (
                   <td>{m.active ? <span className="status-chip is-live">Deployed</span> : m.status === "uploading" ? <span className="status-chip">Upload incomplete</span> : <span className="status-chip">Ready</span>}</td>
                   <td>
                     <div className="row-actions">
-                      {!m.active && m.status === "ready" && (
-                        <button className="btn btn--primary btn--sm" onClick={() => activate(m.id)} disabled={!better(m)}
-                          title={better(m) ? "Use this model in Live monitoring" : "Lower mAP than the deployed model"}>
-                          Deploy
-                        </button>
+                      {!m.active && m.status === "ready" && better(m) && (
+                        <button className="btn btn--primary btn--sm" onClick={() => activate(m.id)} title="Use this model in Live monitoring">Deploy</button>
+                      )}
+                      {!m.active && m.status === "ready" && !better(m) && confirmId !== m.id && (
+                        <button className="btn btn--ghost btn--sm" onClick={() => setConfirmId(m.id)} title="Lower mAP than the deployed model">Deploy anyway…</button>
+                      )}
+                      {confirmId === m.id && (
+                        <span className="confirm-inline" role="group" aria-label="Confirm deployment">
+                          <span>Lower mAP than the deployed model. Deploy to Live monitoring?</span>
+                          <button className="btn btn--stop btn--sm" onClick={() => activate(m.id, true)}>Confirm deploy</button>
+                          <button className="link-btn" onClick={() => setConfirmId(null)}>Cancel</button>
+                        </span>
                       )}
                       {m.status === "ready" && <button className="btn btn--ghost btn--sm" onClick={() => downloadPackage(m)} disabled={!!progress}>Download</button>}
                       {!m.active && <button className="link-btn" onClick={() => remove(m.id)}>Delete</button>}

@@ -34,10 +34,10 @@ With Colab Pro pick **A100** (fastest) or **L4**. **T4** also works but is about
 | Step | What happens | Time |
 |---|---|---|
 | 1 | Check the GPU and install RF-DETR | 3 min |
-| 2 | Download public datasets (about 17,000 images) | 15 to 25 min |
+| 2 | Download public datasets (about 14,000 images) | 15 to 25 min |
 | 3 | (Optional) add your Training Lab export | 1 min |
 | 4 | Merge everything into one dataset | 10 min |
-| 5 | Train with augmentation (flip, brightness, blur, rotation) | A100: 3 to 4 h · L4: 6 to 8 h · T4: 12 h or more |
+| 5 | Train with augmentation (flip, brightness, blur, rotation) | A100: 5 to 7 h · L4: 10 to 14 h · T4: not recommended |
 | 6 | Score the new model and the current website model on the same test images | 3 min |
 | 7 | Download `safetynet-model.zip` and upload it in **Training Lab → Models** | 1 min |
 
@@ -49,15 +49,16 @@ If a cell shows an error, the cells after it stop with a short message that poin
     code("""
 # Model size: "nano" (fastest in the browser), "small" (balanced, recommended), "medium" (most accurate, slower)
 MODEL_SIZE = "small"
-EPOCHS = 30               # about 17,000 images: 30 passes is enough (early stopping ends sooner if it stops improving)
+EPOCHS = 50               # more passes help small objects (phones, footwear); early stopping ends sooner if it stops improving
 BATCH_SIZE = "auto"       # auto = 16 on A100, 8 on L4, 4 on T4; type a number to override (lower it on "CUDA out of memory")
 MODEL_NAME = "RF-DETR PPE"  # shown on the website
 
 # Public datasets. True = download and use it.
 USE_SH17 = True           # SH17: 8,099 factory photos (person, helmet, vest, shoes). Authors allow research and education use.
-USE_HARDHAT = True        # Hard Hat Workers: 5,000 photos (helmet / bare head). Licence CC0.
+USE_HARDHAT = False       # Hard Hat Workers: 5,000 photos (helmet / bare head). Off: most people in it are not boxed,
+                          # which teaches the model to ignore people (lowered person accuracy in the first run).
 USE_COCO_PHONES = True    # COCO 2017: photos of people holding a mobile phone. Licence CC BY 4.0.
-COCO_PHONE_IMAGES = 3000  # how many COCO phone photos to add (0 = all, about 4,800)
+COCO_PHONE_IMAGES = 0     # how many COCO phone photos to add (0 = all, about 4,800; more phone examples = better phone detection)
 
 # Optional extra public datasets from Roboflow Universe (needs a free Roboflow API key).
 # Check each dataset's licence on its Roboflow page before using it commercially.
@@ -115,7 +116,7 @@ print("Checkpoints go to", CKPT)
 |---|---|---|---|
 | Ultralytics Construction-PPE | 1,000 | person, helmet, vest, footwear and their "missing" versions | CC BY 4.0 |
 | SH17 (Kaggle) | 8,099 | person, helmet, vest, shoes in real factories | research and education |
-| Hard Hat Workers (Kaggle) | 5,000 | helmet and bare head | CC0 |
+| Hard Hat Workers (Kaggle, off by default) | 5,000 | helmet and bare head | CC0 |
 | COCO 2017 | up to 4,800 | person and mobile phone | CC BY 4.0 |
 
 Gloves, goggles and masks in these datasets are left out on purpose."""),
@@ -179,7 +180,7 @@ if ADD_LAB_EXPORT:
         SOURCES += ["--coco", str(dest)]
         print("Added", dest)
 """),
-    md("## 5. Merge into one dataset\n\nLarge photos are shrunk to 1,280 px on every CPU core. With about 17,000 photos this takes 5 to 15 minutes; progress prints every 500 photos. The GPU is idle until step 6, so a Colab warning about an unused GPU here is normal."),
+    md("## 5. Merge into one dataset\n\nLarge photos are shrunk to 1,280 px on every CPU core. With about 14,000 photos this takes 5 to 15 minutes; progress prints every 500 photos. The GPU is idle until step 6, so a Colab warning about an unused GPU here is normal."),
     code("""
 import subprocess, sys
 if run([sys.executable, "-u", "prepare_dataset.py", "--out", "/content/dataset", *SOURCES]) != 0:

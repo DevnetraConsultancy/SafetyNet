@@ -331,13 +331,15 @@ app.post("/models/:id/complete", requireUser, requireAdmin, async (c) => {
   return c.json({ ok: true });
 });
 
-/** Activate a model. A model is only switched on if it scores at least as well as the one in use. */
+/** Activate a model. A model is only switched on if it scores at least as well as the one in use,
+ *  unless the administrator confirms {"force": true} (scores from different test sets are not strictly comparable). */
 app.post("/models/:id/activate", requireUser, requireAdmin, async (c) => {
   const id = c.req.param("id");
   const next = await c.env.DB.prepare("SELECT * FROM models WHERE id = ?").bind(id).first<ModelRow>();
   if (!next || next.status !== "ready") return c.json({ error: "Model not found or upload not finished." }, 404);
   const cur = await c.env.DB.prepare("SELECT * FROM models WHERE active = 1 LIMIT 1").first<ModelRow>();
-  if (cur && cur.id !== id && cur.map50_95 != null && (next.map50_95 == null || next.map50_95 < cur.map50_95)) {
+  const body = await c.req.json<{ force?: boolean }>().catch(() => ({} as { force?: boolean }));
+  if (!body.force && cur && cur.id !== id && cur.map50_95 != null && (next.map50_95 == null || next.map50_95 < cur.map50_95)) {
     return c.json({ error: `Not activated: mAP ${pct(next.map50_95)} is lower than the active model (${pct(cur.map50_95)}).` }, 409);
   }
   await c.env.DB.batch([
