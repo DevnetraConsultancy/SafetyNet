@@ -761,7 +761,7 @@ app.post("/master/orgs", requireUser, requireMaster, async (c) => {
 
 app.get("/master/gmail/start", requireUser, requireMaster, async (c) => {
   if (!c.env.GMAIL_CLIENT_SECRET) return c.text("GMAIL_CLIENT_SECRET is not set in Cloudflare yet.", 400);
-  const state = await sign({ p: "gmail", exp: Math.floor(Date.now() / 1000) + 600 }, secret(c.env), "HS256");
+  const state = await sign({ p: "gmail", sub: MASTER_ID, exp: Math.floor(Date.now() / 1000) + 600 }, secret(c.env), "HS256");
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.search = new URLSearchParams({
     client_id: c.env.GOOGLE_CLIENT_ID, redirect_uri: `${origin(c)}/api/master/gmail/callback`, response_type: "code",
@@ -770,11 +770,13 @@ app.get("/master/gmail/start", requireUser, requireMaster, async (c) => {
   return c.redirect(url.toString());
 });
 
-app.get("/master/gmail/callback", requireUser, requireMaster, async (c) => {
+// No session check here: Google's redirect can arrive without the session cookie (browser privacy rules).
+// The signed, 10-minute "state" proves the Master Administrator started this connection.
+app.get("/master/gmail/callback", async (c) => {
   const back = (q: string) => c.redirect(`/app/organisations?${q}`);
   try {
     const p = await verify(c.req.query("state") ?? "", secret(c.env), "HS256");
-    if (p.p !== "gmail") throw new Error("bad state");
+    if (p.p !== "gmail" || p.sub !== MASTER_ID) throw new Error("bad state");
   } catch {
     return back("gmail=error&reason=" + encodeURIComponent("The request expired. Try again."));
   }
