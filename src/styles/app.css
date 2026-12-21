@@ -83,7 +83,9 @@ button, input, select { font: inherit; color: inherit; }
   padding: 18px clamp(20px, 5vw, 64px);
 }
 .brand { display: inline-flex; align-items: center; gap: 10px; font: 700 24px/1 var(--font-display); color: var(--ink); text-decoration: none; }
-.brand__mark { width: 30px; height: 30px; }
+.brand__mark { width: 34px; height: 34px; flex: none; }
+.brand__word { letter-spacing: -0.01em; }
+.brand__word span { font-weight: 500; opacity: .78; }
 
 .hero-wrap { background: var(--ink); color: #fff; }
 .hero-wrap .topbar .brand { color: #fff; }
@@ -92,7 +94,12 @@ button, input, select { font: inherit; color: inherit; }
   align-items: start; padding: clamp(8px, 1.5vw, 20px) clamp(20px, 5vw, 64px) clamp(40px, 6vw, 80px);
 }
 .hero h1 { font-size: clamp(38px, 4.6vw, 66px); font-weight: 700; letter-spacing: -0.015em; max-width: 16ch; }
-.gmark { display: inline-grid; place-items: center; width: 26px; height: 26px; margin: -4px 10px -4px -6px; border-radius: 50%; background: #fff; }
+.gmark { display: inline-flex; line-height: 0; }
+/* Google sign-in: white, per Google's own button style, so the four-colour G sits on a clean surface. */
+.btn--google { background: #fff; color: #1F1F1F; border-color: #fff; gap: 12px; padding: 0 22px 0 18px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.3), 0 1px 3px 1px rgba(0,0,0,.15); }
+.btn--google:hover:not(:disabled) { background: #F2F2F2; border-color: #F2F2F2; }
+.btn--google:focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; }
 .hero__lede { margin-top: 22px; font-size: 20px; max-width: 36ch; color: #CFCFC8; }
 .hero__cta { margin-top: 32px; display: flex; gap: 12px; flex-wrap: wrap; }
 .hero__frame {
