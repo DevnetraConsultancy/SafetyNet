@@ -25,7 +25,7 @@ export default function Shell() {
         {isMaster ? (
           <>
             <NavLink to="/app/organisations" className="nav-link"><IconBuilding /><span>Organisations</span></NavLink>
-            <NavLink to="/app/training-data" className="nav-link"><IconImage /><span>Training data</span></NavLink>
+            <NavLink to="/app/training-data" className="nav-link"><IconImage /><span>Training Data</span></NavLink>
             <NavLink to="/app/lab" className="nav-link"><IconLab /><span>Training Lab</span></NavLink>
           </>
         ) : (
@@ -40,7 +40,7 @@ export default function Shell() {
             {isAdmin && (
               <div className="sidebar__admin">
                 <div className="nav-sep">Administration</div>
-                <NavLink to="/app/organisation" className="nav-link"><IconUsers /><span>Organisation management</span></NavLink>
+                <NavLink to="/app/organisation" className="nav-link"><IconUsers /><span>Organisation Management</span></NavLink>
                 <NavLink to="/app/configuration" className="nav-link"><IconSettings /><span>Configuration</span></NavLink>
               </div>
             )}
@@ -52,7 +52,7 @@ export default function Shell() {
             <div className="sidebar__me-name">{user.name}</div>
             <span className={`role-chip ${isAdmin || isMaster ? "role-chip--admin" : ""}`}>{roleName}</span>
           </div>
-          <button className="sidebar__logout" onClick={async () => { await logout(); nav("/"); }} aria-label="Sign out" title="Sign out">
+          <button className="sidebar__logout" onClick={async () => { await logout(); nav("/"); }} aria-label="Sign Out" title="Sign Out">
             <IconLogout />
           </button>
         </div>

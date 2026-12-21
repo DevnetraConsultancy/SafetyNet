@@ -632,3 +632,27 @@ tr.is-removed td { background: #FBF3F3; }
 .add-row__btn { width: 100%; text-align: left; padding: 14px 16px; border: 0; border-top: 1px dashed var(--line); background: #FAFAF7; font: 600 15px/1 var(--font-display); color: var(--ink); cursor: pointer; }
 .add-row__btn:hover { background: #FFF6D6; }
 .add-row__btn:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+
+/* 24-hour clock-face picker */
+.clock { position: relative; }
+.clock__trigger { min-height: 38px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: #fff; font: 600 16px var(--font-display); color: var(--ink); cursor: pointer; }
+.clock__trigger:hover, .clock__trigger[aria-expanded="true"] { border-color: var(--ink); }
+.clock__trigger:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--yellow); border-color: var(--ink); }
+.clock__trigger svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.clock__pop { position: absolute; z-index: 40; top: calc(100% + 8px); left: 0; width: 280px; background: var(--ink); color: #fff; border-radius: 14px; padding: 14px 16px 16px; box-shadow: 0 18px 40px rgba(0,0,0,.28); }
+.clock__read { display: flex; justify-content: center; align-items: center; gap: 4px; margin-bottom: 12px; font: 700 40px/1 var(--font-display); font-variant-numeric: tabular-nums; }
+.clock__read button { font: inherit; color: #8E8E88; background: none; border: 0; padding: 4px 8px; border-radius: 8px; cursor: pointer; }
+.clock__read button.is-on { color: var(--ink); background: var(--yellow); }
+.clock__read button:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
+.clock__read span { color: #8E8E88; }
+.clock__dial { display: block; width: 100%; height: auto; touch-action: none; cursor: pointer; user-select: none; }
+.clock__dial:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; border-radius: 50%; }
+.clock__face { fill: #262626; }
+.clock__hand { stroke: var(--yellow); stroke-width: 2; }
+.clock__pin { fill: var(--yellow); }
+.clock__knob { fill: var(--yellow); }
+.clock__n { fill: #E8E8E2; font: 600 14px var(--font-display); text-anchor: middle; dominant-baseline: central; pointer-events: none; font-variant-numeric: tabular-nums; }
+.clock__n--in { fill: #A3A39C; font-size: 12px; }
+.clock__n.is-on { fill: var(--ink); font-weight: 700; }
+.clock__foot { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; }
+.clock__foot .muted { color: #A3A39C; font-size: 14px; }

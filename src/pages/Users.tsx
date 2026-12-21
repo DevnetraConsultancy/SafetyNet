@@ -64,14 +64,14 @@ export default function Users() {
           <h1>{me?.org_name ?? "Organisation"}</h1>
           <p>Organisation management: your organisation's name and logo, and who can use SafetyNet.</p>
         </div>
-        <button className="btn btn--ghost" onClick={() => setOrgForm(true)}>Edit organisation</button>
+        <button className="btn btn--ghost" onClick={() => setOrgForm(true)}>Edit Organisation</button>
       </header>
       <div className="section-head">
         <div>
           <h2>Users</h2>
           <p>A new user receives an email with a link to set their password.</p>
         </div>
-        <button className="btn btn--primary" onClick={() => setEditing("new")}>Add user</button>
+        <button className="btn btn--primary" onClick={() => setEditing("new")}>Add User</button>
       </div>
       {mail && !mail.sender && (
         <div className="notice" style={{ marginBottom: 12 }}>
@@ -84,7 +84,7 @@ export default function Users() {
           <table className="data-table">
             <thead>
               <tr>
-                <th>Name and email</th><th>Designation</th><th>Employee ID</th><th>Mobile</th><th>Aadhaar</th><th>Address</th>
+                <th>Name and Email</th><th>Designation</th><th>Employee ID</th><th>Mobile</th><th>Aadhaar</th><th>Address</th>
                 <th>Access</th><th className="actions-cell"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
@@ -103,7 +103,7 @@ export default function Users() {
                       {r.status === "active" ? <span className="pill pill--ok">Active</span> : (
                         <>
                           <span className="pill pill--wait">Invited</span>
-                          <button className="link-btn link-btn--sm" onClick={() => resend(r)}>Resend link</button>
+                          <button className="link-btn link-btn--sm" onClick={() => resend(r)}>Resend Link</button>
                         </>
                       )}
                     </div>
@@ -172,12 +172,12 @@ function UserForm({ row, onClose, onSaved }: {
   }
 
   return (
-    <Modal title={row ? `Edit ${row.name}` : "Add user"} onClose={onClose} wide>
+    <Modal title={row ? `Edit ${row.name}` : "Add User"} onClose={onClose} wide>
       {error && <div className="notice notice--error" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
       <form onSubmit={submit}>
         <div className="form-grid">
           <div className="field">
-            <label htmlFor="u-name">Full name <span className="req">*</span></label>
+            <label htmlFor="u-name">Full Name <span className="req">*</span></label>
             <input id="u-name" name="name" required defaultValue={row?.name ?? ""} autoComplete="off" />
           </div>
           <div className="field">
@@ -197,7 +197,7 @@ function UserForm({ row, onClose, onSaved }: {
             <input id="u-mob" name="mobile" type="tel" defaultValue={row?.mobile ?? ""} placeholder="+91 98765 43210" />
           </div>
           <div className="field">
-            <label htmlFor="u-aad">Aadhaar (last 4 digits)</label>
+            <label htmlFor="u-aad">Aadhaar (Last 4 Digits)</label>
             <input id="u-aad" name="aadhaar_last4" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} defaultValue={row?.aadhaar_last4 ?? ""}
               placeholder="1234" aria-describedby="u-aad-hint" />
             <small id="u-aad-hint" className="field__hint">Only the last 4 digits are stored. Shown as XXXX-XXXX-1234.</small>
@@ -216,7 +216,7 @@ function UserForm({ row, onClose, onSaved }: {
         </div>
         <div className="form-actions">
           <button type="button" className="btn btn--ghost" onClick={onClose}>Cancel</button>
-          <button className="btn btn--primary" disabled={busy}>{busy ? "Saving…" : row ? "Save changes" : "Add user and send email"}</button>
+          <button className="btn btn--primary" disabled={busy}>{busy ? "Saving…" : row ? "Save Changes" : "Add User and Send Email"}</button>
         </div>
       </form>
     </Modal>
@@ -225,7 +225,7 @@ function UserForm({ row, onClose, onSaved }: {
 
 function InviteResult({ name, email, invite, onClose }: { name: string; email: string; invite: Invite; onClose: () => void }) {
   return (
-    <Modal title={invite.emailed ? "Invitation sent" : "Share the password link"} onClose={onClose}>
+    <Modal title={invite.emailed ? "Invitation Sent" : "Share the password link"} onClose={onClose}>
       {invite.emailed ? (
         <div className="notice notice--ok">An email with a link to set a password was sent to <b>{email}</b>. The link works for 72 hours.</div>
       ) : (
@@ -280,20 +280,20 @@ function OrgForm({ name, logo, onClose, onSaved }: {
   }
 
   return (
-    <Modal title="Edit organisation" onClose={onClose}>
+    <Modal title="Edit Organisation" onClose={onClose}>
       {error && <div className="notice notice--error" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
       <form onSubmit={submit}>
         <div className="field">
-          <label htmlFor="o-name">Organisation name <span className="req">*</span></label>
+          <label htmlFor="o-name">Organisation Name <span className="req">*</span></label>
           <input id="o-name" name="name" required maxLength={120} defaultValue={name} autoFocus />
         </div>
         <div className="field">
           <span className="field__label">Logo</span>
           <div className="logo-pick">
-            <div className="org-head__logo">{preview && !removeLogo ? <img src={preview} alt="Logo preview" /> : <span aria-hidden="true">{initials(name)}</span>}</div>
+            <div className="org-head__logo">{preview && !removeLogo ? <img src={preview} alt="Logo Preview" /> : <span aria-hidden="true">{initials(name)}</span>}</div>
             <div className="logo-pick__actions">
               <label className="btn btn--ghost">
-                {preview && !removeLogo ? "Replace logo" : "Upload logo"}
+                {preview && !removeLogo ? "Replace Logo" : "Upload Logo"}
                 <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(e) => pick(e.target.files?.[0])} />
               </label>
               {preview && !removeLogo && (

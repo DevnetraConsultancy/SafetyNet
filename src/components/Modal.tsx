@@ -22,7 +22,7 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
 }
 
 /** Small copy-to-clipboard button. */
-export function CopyButton({ text, label = "Copy link" }: { text: string; label?: string }) {
+export function CopyButton({ text, label = "Copy Link" }: { text: string; label?: string }) {
   return (
     <button type="button" className="btn btn--ghost btn--sm" onClick={(e) => {
       void navigator.clipboard.writeText(text);

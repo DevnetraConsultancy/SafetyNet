@@ -57,10 +57,10 @@ export function NavTree({ structure }: { structure: Structure | null }) {
 
   return (
     <div className="tree" role="tree" aria-label="Monitoring">
-      <Row depth={0} to="/app" active={onLive && !q.get("camera")} icon={<IconScan />} label="Live monitoring"
-        toggle={<Toggle open={has("live")} label="Live monitoring" onClick={() => flip("live")} />} />
+      <Row depth={0} to="/app" active={onLive && !q.get("camera")} icon={<IconScan />} label="Live Monitoring"
+        toggle={<Toggle open={has("live")} label="Live Monitoring" onClick={() => flip("live")} />} />
       {has("live") && (
-        deps.length === 0 ? <div className="tree__empty">No departments yet</div> : deps.map((d) => {
+        deps.length === 0 ? <div className="tree__empty">No Departments Yet</div> : deps.map((d) => {
           const list = cams.filter((c) => c.department_id === d.id);
           const k = `live:${d.id}`;
           return (
@@ -68,7 +68,7 @@ export function NavTree({ structure }: { structure: Structure | null }) {
               <Row depth={1} label={d.name} onLabel={() => flip(k)}
                 toggle={<Toggle open={has(k)} label={d.name} onClick={() => flip(k)} />} />
               {has(k) && (list.length === 0
-                ? <div className="tree__empty tree__empty--d2">No cameras</div>
+                ? <div className="tree__empty tree__empty--d2">No Cameras</div>
                 : list.map((c) => (
                   <Row key={c.id} depth={2} to={`/app?camera=${c.id}`} active={onLive && q.get("camera") === c.id} label={cameraLabel(c)} />
                 )))}
@@ -77,10 +77,10 @@ export function NavTree({ structure }: { structure: Structure | null }) {
         })
       )}
 
-      <Row depth={0} to="/app/events" active={onLog && !q.get("department")} icon={<IconLog />} label="Violation log"
-        toggle={<Toggle open={has("log")} label="Violation log" onClick={() => flip("log")} />} />
+      <Row depth={0} to="/app/events" active={onLog && !q.get("department")} icon={<IconLog />} label="Violation Log"
+        toggle={<Toggle open={has("log")} label="Violation Log" onClick={() => flip("log")} />} />
       {has("log") && (
-        deps.length === 0 ? <div className="tree__empty">No departments yet</div> : deps.map((d) => (
+        deps.length === 0 ? <div className="tree__empty">No Departments Yet</div> : deps.map((d) => (
           <Row key={d.id} depth={1} to={`/app/events?department=${d.id}`} active={onLog && q.get("department") === d.id} label={d.name} />
         ))
       )}

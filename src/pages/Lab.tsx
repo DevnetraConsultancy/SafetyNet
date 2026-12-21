@@ -66,7 +66,7 @@ export default function Lab() {
         </div>
       </div>
 
-      <div className="seg lab-tabs" role="tablist" aria-label="Training Lab sections">
+      <div className="seg lab-tabs" role="tablist" aria-label="Training Lab Sections">
         <button role="tab" aria-selected={tab === "images"} aria-pressed={tab === "images"} onClick={() => setTab("images")}>
           Images <span className="count num">{images?.length ?? 0}</span>
         </button>
@@ -131,13 +131,13 @@ function ImagesTab({ images, classes, reload, setError }: { images: LabImage[]; 
     <section className="lab-section">
       <div className="lab-toolbar">
         <label className="btn btn--primary">
-          {uploading ? `Uploading ${uploading.done} of ${uploading.total}…` : "Upload images"}
+          {uploading ? `Uploading ${uploading.done} of ${uploading.total}…` : "Upload Images"}
           <input type="file" className="sr-only" accept="image/jpeg,image/png,image/webp" multiple onChange={onFiles} disabled={!!uploading} />
         </label>
         <div className="seg seg--sm" role="group" aria-label="Filter">
           {(["all", "new", "labeled"] as const).map((f) => (
             <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>
-              {f === "all" ? "All" : f === "new" ? "To annotate" : "Annotated"}
+              {f === "all" ? "All" : f === "new" ? "To Annotate" : "Annotated"}
             </button>
           ))}
         </div>
@@ -146,20 +146,20 @@ function ImagesTab({ images, classes, reload, setError }: { images: LabImage[]; 
 
       {list.length === 0 ? (
         <div className="table-wrap"><div className="empty">
-          <h2>{images.length ? "Nothing in this filter" : "No training images yet"}</h2>
-          <p>Upload site images, or use "Add to training set" in the Violation log.</p>
+          <h2>{images.length ? "Nothing in This Filter" : "No Training Images Yet"}</h2>
+          <p>Upload site images, or use "Add to Training Set" in the Violation log.</p>
         </div></div>
       ) : (
         <ul className="lab-grid">
           {list.map((im, i) => (
             <li key={im.id} className="lab-card">
-              <button className="lab-card__img" onClick={() => setOpen(i)} aria-label="Annotate image">
+              <button className="lab-card__img" onClick={() => setOpen(i)} aria-label="Annotate Image">
                 <img src={im.url} alt="" loading="lazy" />
               </button>
               <div className="lab-card__meta">
                 <span className={`status-chip ${im.status === "labeled" ? "is-done" : ""}`}>{im.status === "labeled" ? `${im.annotations.length} boxes` : "To annotate"}</span>
-                <span className="lab-card__src">{im.source === "event" ? "From violation" : "Upload"}</span>
-                <button className="link-btn" onClick={() => remove(im.id)} aria-label="Delete image">Delete</button>
+                <span className="lab-card__src">{im.source === "event" ? "From Violation" : "Upload"}</span>
+                <button className="link-btn" onClick={() => remove(im.id)} aria-label="Delete Image">Delete</button>
               </div>
             </li>
           ))}
@@ -225,11 +225,11 @@ function ExportTab({ images, labeled }: { images: LabImage[]; labeled: number })
   return (
     <section className="lab">
       <div className="panel">
-        <h2>Export dataset</h2>
+        <h2>Export Dataset</h2>
         <p className="panel__hint">Annotated images and their boxes, in COCO format, ready for the training notebook.</p>
         <div className="tally tally--2">
-          <div><b className="num">{labeled}</b><span>Annotated images</span></div>
-          <div><b className="num">{images.length - labeled}</b><span>Still to annotate</span></div>
+          <div><b className="num">{labeled}</b><span>Annotated Images</span></div>
+          <div><b className="num">{images.length - labeled}</b><span>Still to Annotate</span></div>
         </div>
         {counts.length > 0 && (
           <table className="mini-table">
@@ -246,12 +246,12 @@ function ExportTab({ images, labeled }: { images: LabImage[]; labeled: number })
         <h2>Train in Google Colab</h2>
         <p className="panel__hint">Free GPU training. The notebook merges public PPE datasets with your export.</p>
         <ol className="loop">
-          <li><div><b>Open the notebook</b><p>Use the button below and sign in with Google. Choose Runtime → Change runtime type → T4 GPU.</p></div></li>
-          <li><div><b>Add your export</b><p>In step 4 of the notebook set <code>ADD_LAB_EXPORT = True</code> and select the zip you downloaded.</p></div></li>
-          <li><div><b>Run all</b><p>Runtime → Run all. Training takes about 1 to 2 hours. Augmentation (flip, brightness, blur, rotation) runs automatically.</p></div></li>
-          <li><div><b>Upload the result</b><p>The notebook downloads <code>safetynet-model.zip</code>. Upload it in the Models tab.</p></div></li>
+          <li><div><b>Open the Notebook</b><p>Use the button below and sign in with Google. Choose Runtime → Change runtime type → T4 GPU.</p></div></li>
+          <li><div><b>Add Your Export</b><p>In step 4 of the notebook set <code>ADD_LAB_EXPORT = True</code> and select the zip you downloaded.</p></div></li>
+          <li><div><b>Run All</b><p>Runtime → Run all. Training takes about 1 to 2 hours. Augmentation (flip, brightness, blur, rotation) runs automatically.</p></div></li>
+          <li><div><b>Upload the Result</b><p>The notebook downloads <code>safetynet-model.zip</code>. Upload it in the Models tab.</p></div></li>
         </ol>
-        <a className="btn btn--ghost" href={COLAB_URL} target="_blank" rel="noreferrer" style={{ marginTop: 14 }}>Open notebook in Colab</a>
+        <a className="btn btn--ghost" href={COLAB_URL} target="_blank" rel="noreferrer" style={{ marginTop: 14 }}>Open Notebook in Colab</a>
       </div>
     </section>
   );
@@ -274,14 +274,14 @@ function ModelsTab({ models, reload, setError }: { models: ModelRow[]; reload: (
     setError(null);
     let started = false;
     try {
-      setProgress("Reading package…");
+      setProgress("Reading Package…");
       const entries = unzipSync(new Uint8Array(await file.arrayBuffer()));
       const cfgEntry = Object.keys(entries).find((k) => k.endsWith("config.json"));
       const onnxEntry = Object.keys(entries).find((k) => k.endsWith(".onnx"));
       if (!cfgEntry || !onnxEntry) throw new Error("The zip must contain config.json and model.onnx (from the training notebook).");
       const config = JSON.parse(strFromU8(entries[cfgEntry]));
       const onnx = entries[onnxEntry];
-      setProgress("Starting upload…");
+      setProgress("Starting Upload…");
       const start = await api<{ id: string; uploadId: string; partSize: number }>("/models", {
         method: "POST", body: JSON.stringify({ name: config.name, config, size: onnx.byteLength }),
       });
@@ -318,7 +318,7 @@ function ModelsTab({ models, reload, setError }: { models: ModelRow[]; reload: (
       setCompareId(start.id);
     } catch (err) {
       setError(`Model upload failed. ${(err as Error).message}` +
-        (started ? ' Delete the "Upload incomplete" row below, then upload the zip again.' : ""));
+        (started ? ' Delete the "Upload Incomplete" row below, then upload the zip again.' : ""));
     } finally {
       setProgress(null);
       setBar(null);
@@ -345,7 +345,7 @@ function ModelsTab({ models, reload, setError }: { models: ModelRow[]; reload: (
   }
 
   async function downloadPackage(m: ModelRow) {
-    setProgress("Preparing download…");
+    setProgress("Preparing Download…");
     try {
       const [onnx, cfg] = await Promise.all(["model.onnx", "config.json"].map(async (f) => {
         const r = await fetch(`/api/models/${m.id}/files/${f}`, { credentials: "same-origin" }).catch(() => { throw new Error(NETWORK_ERROR); });
@@ -388,7 +388,7 @@ function ModelsTab({ models, reload, setError }: { models: ModelRow[]; reload: (
 
       {models.length === 0 ? (
         <div className="table-wrap"><div className="empty">
-          <h2>No trained models yet</h2>
+          <h2>No Trained Models Yet</h2>
           <p>Live monitoring uses the person-only baseline until a PPE model is uploaded and deployed here.</p>
         </div></div>
       ) : (
@@ -404,19 +404,19 @@ function ModelsTab({ models, reload, setError }: { models: ModelRow[]; reload: (
                   <td className="num">{m.config.inputSize}px</td>
                   <td className="num">{mb(m.size_bytes)}</td>
                   <td className="num">{day(m.created_at)}</td>
-                  <td>{m.active ? <span className="status-chip is-live">Deployed</span> : m.status === "uploading" ? <span className="status-chip">Upload incomplete</span> : <span className="status-chip">Ready</span>}</td>
+                  <td>{m.active ? <span className="status-chip is-live">Deployed</span> : m.status === "uploading" ? <span className="status-chip">Upload Incomplete</span> : <span className="status-chip">Ready</span>}</td>
                   <td>
                     <div className="row-actions">
                       {!m.active && m.status === "ready" && better(m) && (
-                        <button className="btn btn--primary btn--sm" onClick={() => activate(m.id)} title="Use this model in Live monitoring">Deploy</button>
+                        <button className="btn btn--primary btn--sm" onClick={() => activate(m.id)} title="Use this model in Live Monitoring">Deploy</button>
                       )}
                       {!m.active && m.status === "ready" && !better(m) && confirmId !== m.id && (
-                        <button className="btn btn--ghost btn--sm" onClick={() => setConfirmId(m.id)} title="Lower mAP than the deployed model">Deploy anyway…</button>
+                        <button className="btn btn--ghost btn--sm" onClick={() => setConfirmId(m.id)} title="Lower mAP than the deployed model">Deploy Anyway…</button>
                       )}
                       {confirmId === m.id && (
-                        <span className="confirm-inline" role="group" aria-label="Confirm deployment">
+                        <span className="confirm-inline" role="group" aria-label="Confirm Deployment">
                           <span>Lower mAP than the deployed model. Deploy to Live monitoring?</span>
-                          <button className="btn btn--stop btn--sm" onClick={() => activate(m.id, true)}>Confirm deploy</button>
+                          <button className="btn btn--stop btn--sm" onClick={() => activate(m.id, true)}>Confirm Deploy</button>
                           <button className="link-btn" onClick={() => setConfirmId(null)}>Cancel</button>
                         </span>
                       )}
@@ -448,8 +448,8 @@ function Compare({ current, next }: { current: ModelRow; next: ModelRow }) {
   return (
     <div className="panel compare">
       <div className="compare__head">
-        <h2>Deployed vs candidate</h2>
-        <span className={`status-chip ${win ? "is-live" : "is-stop"}`}>{win ? "Candidate is better" : "Deployed model is better"}</span>
+        <h2>Deployed vs Candidate</h2>
+        <span className={`status-chip ${win ? "is-live" : "is-stop"}`}>{win ? "Candidate Is Better" : "Deployed Model Is Better"}</span>
       </div>
       <p className="panel__hint">Scored on each model's own test set. For a strict comparison, score both in the notebook (step 7) on the same images.</p>
       <table className="mini-table compare__table">

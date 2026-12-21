@@ -315,13 +315,13 @@ export default function Detect() {
   const hasMedia = (source === "camera" && (running || camOn)) || !!mediaUrl;
   const loadingText = loadP?.stage === "download" && loadP.loaded != null
     ? `Downloading PPE model${loadP.total ? ` ${Math.floor((loadP.loaded / loadP.total) * 100)}% (${(loadP.loaded / 1048576).toFixed(0)} of ${(loadP.total / 1048576).toFixed(0)} MB)` : "…"} · one time only`
-    : loadP?.stage === "prepare" ? "Preparing PPE model…" : "Loading PPE model…";
+    : loadP?.stage === "prepare" ? "Preparing PPE Model…" : "Loading PPE Model…";
 
   return (
     <>
       <div className="page-head">
         <div>
-          <h1>Live monitoring</h1>
+          <h1>Live Monitoring</h1>
           {cam && <div className="page-context">{dept?.name ?? "Department"} › {cameraLabel(cam)}</div>}
           <p>{cam
             ? `Violations found here are logged under ${cameraLabel(cam)}. Set the required PPE, then start this device's camera or upload a photo or video.`
@@ -344,8 +344,8 @@ export default function Detect() {
                 ) : (
                   <span className="pill num">{results.length} {results.length === 1 ? "worker" : "workers"} · PPE not assessed</span>
                 ))}
-                {eng.status === "ready" && hasMedia && results.length === 0 && <span className="pill">No workers in view</span>}
-                {savedAt && Date.now() - savedAt < 4000 && <span className="pill pill--amber">Violation logged</span>}
+                {eng.status === "ready" && hasMedia && results.length === 0 && <span className="pill">No Workers in View</span>}
+                {savedAt && Date.now() - savedAt < 4000 && <span className="pill pill--amber">Violation Logged</span>}
               </div>
             )}
 
@@ -356,7 +356,7 @@ export default function Detect() {
                   <video ref={videoRef} muted playsInline src={source === "video" ? mediaUrl ?? undefined : undefined}
                     onLoadedData={source === "video" ? onVideoReady : undefined} controls={source === "video"} />
                 )}
-                {showImage && <img ref={imgRef} src={mediaUrl!} alt="Uploaded site photo" onLoad={onImageLoad} />}
+                {showImage && <img ref={imgRef} src={mediaUrl!} alt="Uploaded Site Photo" onLoad={onImageLoad} />}
                 <canvas ref={canvasRef} />
               </div>
             </div>
@@ -365,7 +365,7 @@ export default function Detect() {
               <div className="stage__empty">
                 {source === "camera" && (
                   <>
-                    <h2>Live camera</h2>
+                    <h2>Live Camera</h2>
                     <p>The browser will request camera permission. Inference runs on this device; video is not uploaded.</p>
                     <button className="btn btn--primary" onClick={startCamera}>
                       <IconCamera /> Start camera
@@ -375,7 +375,7 @@ export default function Detect() {
                 )}
                 {source !== "camera" && (
                   <>
-                    <h2>{source === "image" ? "Upload a photo" : "Upload a video"}</h2>
+                    <h2>{source === "image" ? "Upload a Photo" : "Upload a Video"}</h2>
                     <p>{source === "image" ? "JPG or PNG from a site camera or phone." : "MP4 or WebM. Violations are logged during playback."}</p>
                     <label className="btn btn--primary">
                       {source === "image" ? <IconImage /> : <IconVideo />} Choose file
@@ -393,7 +393,7 @@ export default function Detect() {
               <button aria-pressed={source === "image"} onClick={() => switchSource("image")}><IconImage /> Photo</button>
               <button aria-pressed={source === "video"} onClick={() => switchSource("video")}><IconVideo /> Video</button>
             </div>
-            {source === "camera" && running && <button className="btn btn--ghost btn--sm" onClick={stopAll}>Stop camera</button>}
+            {source === "camera" && running && <button className="btn btn--ghost btn--sm" onClick={stopAll}>Stop Camera</button>}
             {source !== "camera" && mediaUrl && (
               <label className="btn btn--ghost btn--sm">
                 Choose another file
@@ -425,7 +425,7 @@ export default function Detect() {
 
           <section className="panel crew">
             <div className="crew__head">
-              <h2>Workers in view</h2>
+              <h2>Workers in View</h2>
               {results.length > 0 && (assessed
                 ? <span className="crew__score num"><b className={red ? "is-stop" : "is-ok"}>{ok}</b>/{results.length} compliant</span>
                 : <span className="crew__score num"><b>{results.length}</b> detected</span>)}
@@ -449,11 +449,11 @@ export default function Detect() {
                       <span className="crew__helmet">
                         {r.helmetColor
                           ? <><i style={{ background: r.helmetColor.hex }} />{r.helmetColor.name} helmet</>
-                          : r.helmet ? <>Helmet</> : <span className="crew__muted">No helmet seen</span>}
+                          : r.helmet ? <>Helmet</> : <span className="crew__muted">No Helmet Seen</span>}
                       </span>
                       <span className="crew__checks">
                         {!assessed
-                          ? <span className="crew__muted">Not assessed</span>
+                          ? <span className="crew__muted">Not Assessed</span>
                           : active.map((id) => {
                             const pass = r.worn.includes(id), hidden = r.unseen.includes(id);
                             return <span key={id} title={hidden ? `${PPE_BY_ID[id].short}: not visible in the picture` : pass ? PPE_BY_ID[id].label : PPE_BY_ID[id].violation}>

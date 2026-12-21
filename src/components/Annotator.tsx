@@ -9,7 +9,7 @@ const CLASS_COLORS: Record<string, string> = {
 };
 const colorFor = (l: string) => CLASS_COLORS[l] ?? (l.startsWith("no_") ? "#D2232A" : "#FFC400");
 export const classLabel = (c: string) =>
-  c === "person" ? "Person" : c === "phone" ? "Mobile phone" : c.startsWith("no_") ? `No ${c.slice(3)}` : c.charAt(0).toUpperCase() + c.slice(1);
+  c === "person" ? "Person" : c === "phone" ? "Mobile Phone" : c.startsWith("no_") ? `No ${c.slice(3)}` : c.charAt(0).toUpperCase() + c.slice(1);
 
 type Drag =
   | { kind: "draw"; sx: number; sy: number }
@@ -132,21 +132,21 @@ export function Annotator({ src, width, height, classes, initial, onSave, onClos
   const selected = sel !== null ? anns[sel] : null;
 
   return (
-    <div className="annotator" role="dialog" aria-label="Annotate image">
+    <div className="annotator" role="dialog" aria-label="Annotate Image">
       <div className="annotator__bar">
         <button className="btn btn--ghost btn--sm" onClick={onClose}>Close</button>
         <div className="annotator__nav">
           <button className="btn btn--ghost btn--sm" onClick={onPrev} disabled={!onPrev}>Previous</button>
           <button className="btn btn--ghost btn--sm" onClick={onNext} disabled={!onNext}>Next</button>
         </div>
-        <button className="btn btn--ghost btn--sm" onClick={suggest} disabled={!!busy}>{busy === "suggest" ? "Running model…" : "Suggest boxes"}</button>
-        <button className="btn btn--primary btn--sm" onClick={save} disabled={!!busy || !dirty}>{busy === "save" ? "Saving…" : dirty ? "Save annotations" : "Saved"}</button>
+        <button className="btn btn--ghost btn--sm" onClick={suggest} disabled={!!busy}>{busy === "suggest" ? "Running Model…" : "Suggest Boxes"}</button>
+        <button className="btn btn--primary btn--sm" onClick={save} disabled={!!busy || !dirty}>{busy === "save" ? "Saving…" : dirty ? "Save Annotations" : "Saved"}</button>
       </div>
 
       <div className="annotator__body">
         <div className="annotator__canvas">
           <div className="annotator__frame">
-            <img ref={imgRef} src={src} alt="Image being annotated" draggable={false} crossOrigin="use-credentials" />
+            <img ref={imgRef} src={src} alt="Image Being Annotated" draggable={false} crossOrigin="use-credentials" />
             <svg ref={svgRef} viewBox={`0 0 ${width} ${height}`} onPointerDown={(e) => down(e)} onPointerMove={move} onPointerUp={up}>
               {anns.map((a, i) => (
                 <g key={i} className={sel === i ? "ann is-sel" : "ann"}>
@@ -168,7 +168,7 @@ export function Annotator({ src, width, height, classes, initial, onSave, onClos
 
         <aside className="annotator__side">
           <div className="field">
-            <label htmlFor="ann-class">Class for new boxes</label>
+            <label htmlFor="ann-class">Class for New Boxes</label>
             <select id="ann-class" value={cls} onChange={(e) => setCls(e.target.value)}>
               {classes.map((c) => <option key={c} value={c}>{classLabel(c)}</option>)}
             </select>
@@ -180,12 +180,12 @@ export function Annotator({ src, width, height, classes, initial, onSave, onClos
           {selected && sel !== null && (
             <div className="annotator__selected">
               <div className="field">
-                <label htmlFor="ann-sel">Selected box</label>
+                <label htmlFor="ann-sel">Selected Box</label>
                 <select id="ann-sel" value={selected.label} onChange={(e) => update(anns.map((a, i) => (i === sel ? { ...a, label: e.target.value } : a)))}>
                   {classes.map((c) => <option key={c} value={c}>{classLabel(c)}</option>)}
                 </select>
               </div>
-              <button className="btn btn--ghost btn--sm" onClick={() => remove(sel)}>Delete box</button>
+              <button className="btn btn--ghost btn--sm" onClick={() => remove(sel)}>Delete Box</button>
             </div>
           )}
 

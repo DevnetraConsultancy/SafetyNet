@@ -71,7 +71,7 @@ export default function Login() {
       {mode === "signin" ? (
         <>
           <div>
-            <h1>Sign in</h1>
+            <h1>Sign In</h1>
             <p>Use the email and password provided by your organisation's administrator.</p>
           </div>
           {error && <div className="notice notice--error" role="alert">{error}</div>}
@@ -87,14 +87,14 @@ export default function Login() {
               </div>
               <input id="password" name="password" type="password" required autoComplete="current-password" />
             </div>
-            <button className="btn btn--primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+            <button className="btn btn--primary" disabled={busy}>{busy ? "Signing In…" : "Sign In"}</button>
           </form>
           <p className="auth-foot">No account? Ask your organisation's SafetyNet administrator to add you.</p>
         </>
       ) : (
         <>
           <div>
-            <h1>Reset password</h1>
+            <h1>Reset Password</h1>
             <p>Enter your account email. We will send you a link to set a new password.</p>
           </div>
           {error && <div className="notice notice--error" role="alert">{error}</div>}
@@ -106,13 +106,13 @@ export default function Login() {
                 <label htmlFor="femail">Email</label>
                 <input id="femail" type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" />
               </div>
-              <button className="btn btn--primary" disabled={busy}>{busy ? "Sending…" : "Send reset link"}</button>
+              <button className="btn btn--primary" disabled={busy}>{busy ? "Sending…" : "Send Reset Link"}</button>
             </form>
           )}
-          <button type="button" className="link-btn" onClick={() => switchMode("signin")}>Back to sign in</button>
+          <button type="button" className="link-btn" onClick={() => switchMode("signin")}>Back to Sign In</button>
         </>
       )}
-      <Link to="/" className="auth-home">SafetyNet home</Link>
+      <Link to="/" className="auth-home">SafetyNet Home</Link>
     </AuthFrame>
   );
 }

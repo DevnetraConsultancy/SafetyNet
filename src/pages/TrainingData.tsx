@@ -102,7 +102,7 @@ export default function TrainingData() {
     <>
       <div className="page-head">
         <div>
-          <h1>Training data</h1>
+          <h1>Training Data</h1>
           <p>Violation snapshots from every organisation. Choose the useful ones, add them to the Training Lab for labelling, or download them.</p>
         </div>
       </div>
@@ -111,7 +111,7 @@ export default function TrainingData() {
         <div className="field" style={{ minWidth: 240 }}>
           <label className="sr-only" htmlFor="td-org">Organisation</label>
           <select id="td-org" value={org} onChange={(e) => setOrg(e.target.value)}>
-            <option value="">All organisations</option>
+            <option value="">All Organisations</option>
             {orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
           </select>
         </div>
@@ -133,22 +133,22 @@ export default function TrainingData() {
         </label>
         <span className="num"><b>{chosen.length}</b> selected</span>
         <span style={{ flex: 1 }} />
-        <button className="btn btn--ghost btn--sm" disabled={!chosen.length || !!busy} onClick={downloadZip}>{busy === "zip" ? "Preparing zip…" : "Download zip"}</button>
+        <button className="btn btn--ghost btn--sm" disabled={!chosen.length || !!busy} onClick={downloadZip}>{busy === "zip" ? "Preparing Zip…" : "Download Zip"}</button>
         <button className="btn btn--primary btn--sm" disabled={!chosen.length || !!busy} onClick={toLab}>{busy === "lab" ? "Adding…" : "Add to Training Lab"}</button>
       </div>
       {msg && <div className={`notice ${msg.ok ? "notice--ok" : "notice--error"}`} role="status" style={{ marginBottom: 12 }}>{msg.text}</div>}
 
       {items && items.length === 0 && (
-        <div className="panel empty"><strong>No snapshots</strong>Violation snapshots from organisations will appear here.</div>
+        <div className="panel empty"><strong>No Snapshots</strong>Violation snapshots from organisations will appear here.</div>
       )}
       <div className="td-grid">
         {(items ?? []).map((i) => (
           <label key={i.id} className={`td-card ${picked.has(i.id) ? "is-picked" : ""}`}>
             <input type="checkbox" checked={picked.has(i.id)} onChange={() => toggle(i.id)} aria-label={`Select snapshot from ${when(i.created_at)}`} />
-            <img src={i.image_url} alt="Violation snapshot" loading="lazy" />
+            <img src={i.image_url} alt="Violation Snapshot" loading="lazy" />
             <div className="td-card__body">
-              <div className="td-card__org">{i.org_name ?? "Unknown organisation"}</div>
-              <div className="muted">{[i.department_name, i.camera_name && (i.camera_location ? `${i.camera_name} (${i.camera_location})` : i.camera_name)].filter(Boolean).join(" › ") || "No camera"}</div>
+              <div className="td-card__org">{i.org_name ?? "Unknown Organisation"}</div>
+              <div className="muted">{[i.department_name, i.camera_name && (i.camera_location ? `${i.camera_name} (${i.camera_location})` : i.camera_name)].filter(Boolean).join(" › ") || "No Camera"}</div>
               <div className="td-card__foot">
                 <span className="mono">{when(i.created_at)}</span>
                 <span className="missing-list">{i.missing_ppe.map((m) => <span key={m} title={violationName(m)}><PpeSign id={m} size={22} tone="stop" /></span>)}</span>
@@ -163,10 +163,10 @@ export default function TrainingData() {
         <div className="pager" style={{ borderTop: 0 }}>
           <span className="pager__count num">Page {page + 1} of {pages}</span>
           <div className="pager__btns">
-            <button onClick={() => setPage(0)} disabled={page === 0} aria-label="First page">|‹</button>
-            <button onClick={() => setPage((p) => p - 1)} disabled={page === 0} aria-label="Previous page">‹</button>
-            <button onClick={() => setPage((p) => p + 1)} disabled={page >= pages - 1} aria-label="Next page">›</button>
-            <button onClick={() => setPage(pages - 1)} disabled={page >= pages - 1} aria-label="Last page">›|</button>
+            <button onClick={() => setPage(0)} disabled={page === 0} aria-label="First Page">|‹</button>
+            <button onClick={() => setPage((p) => p - 1)} disabled={page === 0} aria-label="Previous Page">‹</button>
+            <button onClick={() => setPage((p) => p + 1)} disabled={page >= pages - 1} aria-label="Next Page">›</button>
+            <button onClick={() => setPage(pages - 1)} disabled={page >= pages - 1} aria-label="Last Page">›|</button>
           </div>
         </div>
       )}

@@ -52,22 +52,22 @@ export function SiteFooter() {
         <nav className="site-footer__col" aria-label="Footer">
           <h2 className="site-footer__head">Navigate</h2>
           <ul>
-            <li><a href="/#how">How it works</a></li>
-            <li><Link to="/login">Sign in</Link></li>
-            <li><Link to="/app">Live monitoring</Link></li>
-            <li><Link to="/app/events">Violation log</Link></li>
+            <li><a href="/#how">How It Works</a></li>
+            <li><Link to="/login">Sign In</Link></li>
+            <li><Link to="/app">Live Monitoring</Link></li>
+            <li><Link to="/app/events">Violation Log</Link></li>
             <li><Link to="/privacy">Privacy Policy</Link></li>
             <li><Link to="/terms">Terms of Service</Link></li>
           </ul>
         </nav>
 
         <div className="site-footer__col">
-          <h2 className="site-footer__head">Contact us</h2>
+          <h2 className="site-footer__head">Contact Us</h2>
           <ul>
             <li><a href="tel:+913323579846">Phone: 033 2357 9846</a></li>
             <li><a href="mailto:cpamagnfp@gmail.com">Email: cpamagnfp@gmail.com</a></li>
           </ul>
-          <ul className="site-footer__social" aria-label="Social media">
+          <ul className="site-footer__social" aria-label="Social Media">
             {SOCIAL.map((s) => (
               <li key={s.name}>
                 <a href={s.href} target="_blank" rel="noopener noreferrer" aria-label={s.name} title={s.name}>

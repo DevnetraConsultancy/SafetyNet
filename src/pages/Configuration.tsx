@@ -76,13 +76,13 @@ export default function Configuration() {
           <h1>Configuration</h1>
           <p>Create departments, then add the cameras installed in each department. Drag ⋮⋮ to change the order shown in the menu.</p>
         </div>
-        <button className="btn btn--primary" onClick={() => setAdding(true)}>Add department</button>
+        <button className="btn btn--primary" onClick={() => setAdding(true)}>Add Department</button>
       </div>
       {error && <div className="notice notice--error" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
 
       {deps && deps.length === 0 && (
         <div className="panel empty">
-          <strong>No departments yet</strong>
+          <strong>No Departments Yet</strong>
           Add your first department, for example Blast Furnace or Rolling Mill, then add its cameras.
         </div>
       )}
@@ -206,7 +206,7 @@ function DeptCard({ dept, cams, editing, dragging, grip, onEdit, onDone, onTest,
         {!editing && grip}
         {editing ? (
           <input id={`dept-${dept.id}`} className="cell-input cell-input--title" value={name} onChange={(e) => setName(e.target.value)}
-            aria-label="Department name" maxLength={80} />
+            aria-label="Department Name" maxLength={80} />
         ) : (
           <h2 id={`dept-${dept.id}`}>{dept.name}</h2>
         )}
@@ -221,7 +221,7 @@ function DeptCard({ dept, cams, editing, dragging, grip, onEdit, onDone, onTest,
           </div>
         ) : (
           <div className="row-actions">
-            <button className="icon-btn icon-btn--danger" onClick={() => setConfirmDelete(true)}>Delete department</button>
+            <button className="icon-btn icon-btn--danger" onClick={() => setConfirmDelete(true)}>Delete Department</button>
             <button className="icon-btn" disabled={busy} onClick={() => void onDone()}>Cancel</button>
             <button className="btn btn--primary btn--sm" disabled={busy} onClick={save}>
               {busy ? "Saving…" : removing ? `Save (delete ${removing})` : "Save"}
@@ -239,7 +239,7 @@ function DeptCard({ dept, cams, editing, dragging, grip, onEdit, onDone, onTest,
             <thead>
               <tr>
                 {editing && <th className="grip-cell"><span className="sr-only">Order</span></th>}
-                <th>Camera</th>{editing && <th>Location</th>}<th>MAC address</th><th>Stream URL / Source</th><th>Added on</th>
+                <th>Camera</th>{editing && <th>Location</th>}<th>MAC Address</th><th>Stream URL / Source</th><th>Added On</th>
                 <th className="tool-cell"><span className="sr-only">{editing ? "Remove" : "Test"}</span></th>
               </tr>
             </thead>
@@ -253,7 +253,7 @@ function DeptCard({ dept, cams, editing, dragging, grip, onEdit, onDone, onTest,
                     <td className="mono muted url-cell">{c.stream_url ?? "—"}</td>
                     <td className="added-on"><span>{at.date}</span><span className="muted">{at.time}</span></td>
                     <td className="tool-cell">
-                      <button className="icon-btn" onClick={() => onTest(c)} aria-label={`Test camera ${c.name}`}>Test camera</button>
+                      <button className="icon-btn" onClick={() => onTest(c)} aria-label={`Test camera ${c.name}`}>Test Camera</button>
                     </td>
                   </tr>
                 );
@@ -273,16 +273,16 @@ function DeptCard({ dept, cams, editing, dragging, grip, onEdit, onDone, onTest,
                         onDragEnd={() => { drag.current = null; setDragKey(null); }}
                         onKey={(by) => setRows((l) => { const i = l.findIndex((x) => x.key === r.key); const o = l[i + by]; return o ? moveKey(l, r.key, o.key) : l; })} />
                     </td>
-                    <td><input className="cell-input" value={r.name} disabled={r.remove} onChange={(e) => patch(r.key, { name: e.target.value })} aria-label="Camera name" maxLength={60} /></td>
+                    <td><input className="cell-input" value={r.name} disabled={r.remove} onChange={(e) => patch(r.key, { name: e.target.value })} aria-label="Camera Name" maxLength={60} /></td>
                     <td><input className="cell-input" value={r.location} disabled={r.remove} onChange={(e) => patch(r.key, { location: e.target.value })} aria-label="Location" placeholder="Gate 3" maxLength={80} /></td>
-                    <td><input className="cell-input mono" value={r.mac_address} disabled={r.remove} onChange={(e) => patch(r.key, { mac_address: e.target.value })} aria-label="MAC address" placeholder="00:1A:2B:3C:4D:5E" maxLength={17} /></td>
+                    <td><input className="cell-input mono" value={r.mac_address} disabled={r.remove} onChange={(e) => patch(r.key, { mac_address: e.target.value })} aria-label="MAC Address" placeholder="00:1A:2B:3C:4D:5E" maxLength={17} /></td>
                     <td><input className="cell-input mono" value={r.stream_url} disabled={r.remove} onChange={(e) => patch(r.key, { stream_url: e.target.value })} aria-label="Stream URL" placeholder="rtsp://192.168.1.20:554/stream1" maxLength={500} /></td>
                     <td className="added-on">{at ? <><span>{at.date}</span><span className="muted">{at.time}</span></> : <span className="pill pill--new">New</span>}</td>
                     <td className="tool-cell">
                       {r.remove ? (
                         <button className="icon-btn" onClick={() => patch(r.key, { remove: false })}>Undo</button>
                       ) : (
-                        <button className="round-btn round-btn--danger" aria-label={`Remove ${r.name}`} title="Remove camera"
+                        <button className="round-btn round-btn--danger" aria-label={`Remove ${r.name}`} title="Remove Camera"
                           onClick={() => (r.id ? patch(r.key, { remove: true }) : setRows((l) => l.filter((x) => x.key !== r.key)))}><IconTrash /></button>
                       )}
                     </td>
@@ -340,16 +340,16 @@ function DeptForm({ dept, onClose, onSaved }: { dept: Dept | null; onClose: () =
     () => onSaved(created.current),
   );
   return (
-    <Modal title={dept ? "Rename department" : "Add department"} onClose={onClose}>
+    <Modal title={dept ? "Rename Department" : "Add Department"} onClose={onClose}>
       {error && <div className="notice notice--error" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
       <form onSubmit={submit}>
         <div className="field">
-          <label htmlFor="d-name">Department name <span className="req">*</span></label>
+          <label htmlFor="d-name">Department Name <span className="req">*</span></label>
           <input id="d-name" name="name" required defaultValue={dept?.name ?? ""} placeholder="Blast Furnace 2" autoFocus />
         </div>
         <div className="form-actions">
           <button type="button" className="btn btn--ghost" onClick={onClose}>Cancel</button>
-          <button className="btn btn--primary" disabled={busy}>{busy ? "Saving…" : dept ? "Save" : "Add department"}</button>
+          <button className="btn btn--primary" disabled={busy}>{busy ? "Saving…" : dept ? "Save" : "Add Department"}</button>
         </div>
       </form>
     </Modal>

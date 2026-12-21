@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { PPE_ITEMS, violationName } from "../../shared/ppe";
 import { PpeSign } from "../components/PpeSign";
 import { Modal } from "../components/Modal";
+import { ClockPicker } from "../components/ClockPicker";
 import { api, type EventRow } from "../lib/api";
 import { cameraLabel, useStructure } from "../lib/structure";
 
@@ -99,7 +100,7 @@ export default function Events() {
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const first = total ? page * pageSize + 1 : 0;
   const last = Math.min(total, (page + 1) * pageSize);
-  const title = deptId ? dept?.name ?? "…" : "All departments";
+  const title = deptId ? dept?.name ?? "…" : "All Departments";
 
   return (
     <>
@@ -116,14 +117,14 @@ export default function Events() {
       <div className="vlog-cards">
         <div className="vcard vcard--total">
           <b className="num">{stats?.total ?? "–"}</b>
-          <span>Total violations</span>
+          <span>Total Violations</span>
         </div>
         {PPE_ITEMS.map((p) => (
           <div key={p.id} className="vcard">
             <PpeSign id={p.id} size={34} tone="stop" />
             <div>
               <b className="num">{stats?.byItem[p.id] ?? (stats ? 0 : "–")}</b>
-              <span>{p.id === "phone" ? "Mobile phone use" : p.short === "Vest" ? "Hi-vis vest / PPE kit" : p.label}</span>
+              <span>{p.id === "phone" ? "Mobile Phone Use" : p.short === "Vest" ? "Hi-vis Vest / PPE Kit" : p.label}</span>
             </div>
           </div>
         ))}
@@ -139,16 +140,16 @@ export default function Events() {
           Analysis
         </button>
         <div className="day-nav">
-          <button className="tool-btn" onClick={() => goDay(addDays(day, -1))} aria-label="Previous day">‹ Prev</button>
+          <button className="tool-btn" onClick={() => goDay(addDays(day, -1))} aria-label="Previous Day">‹ Prev</button>
           {/* Shows DD-MM-YYYY; the invisible native date input on top opens the calendar. */}
           <label className="day-nav__pick num">
             {fmtDate(day)}
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2" /><path d="M3.5 10h17M8 3v4M16 3v4" /></svg>
-            <input type="date" value={dayKey(day)} max={dayKey(new Date())} aria-label="Choose day"
+            <input type="date" value={dayKey(day)} max={dayKey(new Date())} aria-label="Choose Day"
               onClick={(e) => (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.()}
               onChange={(e) => { const [y, m, d] = e.target.value.split("-").map(Number); if (y) goDay(new Date(y, m - 1, d)); }} />
           </label>
-          <button className="tool-btn" onClick={() => goDay(addDays(day, 1))} disabled={isToday} aria-label="Next day">Next ›</button>
+          <button className="tool-btn" onClick={() => goDay(addDays(day, 1))} disabled={isToday} aria-label="Next Day">Next ›</button>
         </div>
       </div>
 
@@ -156,7 +157,7 @@ export default function Events() {
       {range && (
         <div className="range-chip">
           Showing {fmtDate(range.from)} {fmtHm(range.from)} – {fmtDate(range.to)} {fmtHm(range.to)}
-          <button className="link-btn link-btn--sm" onClick={() => setRange(null)}>Clear search</button>
+          <button className="link-btn link-btn--sm" onClick={() => setRange(null)}>Clear Search</button>
         </div>
       )}
 
@@ -180,7 +181,7 @@ export default function Events() {
                 const t = fromServer(e.created_at);
                 return (
                   <tr key={e.id}>
-                    <td>{e.image_url ? <a href={e.image_url} target="_blank" rel="noreferrer"><img className="thumb" src={e.image_url} alt="Violation snapshot" loading="lazy" /></a> : <span className="thumb" />}</td>
+                    <td>{e.image_url ? <a href={e.image_url} target="_blank" rel="noreferrer"><img className="thumb" src={e.image_url} alt="Violation Snapshot" loading="lazy" /></a> : <span className="thumb" />}</td>
                     <td className="mono">{fmtDate(t)}<br /><span className="muted">{fmtTime(t)}</span></td>
                     <td>
                       <div className="missing-list">
@@ -210,10 +211,10 @@ export default function Events() {
           </label>
           <span className="pager__count num">{first}–{last} of {total}</span>
           <div className="pager__btns">
-            <button onClick={() => setPage(0)} disabled={page === 0} aria-label="First page">|‹</button>
-            <button onClick={() => setPage((p) => p - 1)} disabled={page === 0} aria-label="Previous page">‹</button>
-            <button onClick={() => setPage((p) => p + 1)} disabled={page >= pages - 1} aria-label="Next page">›</button>
-            <button onClick={() => setPage(pages - 1)} disabled={page >= pages - 1} aria-label="Last page">›|</button>
+            <button onClick={() => setPage(0)} disabled={page === 0} aria-label="First Page">|‹</button>
+            <button onClick={() => setPage((p) => p - 1)} disabled={page === 0} aria-label="Previous Page">‹</button>
+            <button onClick={() => setPage((p) => p + 1)} disabled={page >= pages - 1} aria-label="Next Page">›</button>
+            <button onClick={() => setPage(pages - 1)} disabled={page >= pages - 1} aria-label="Last Page">›|</button>
           </div>
         </div>
       </div>
@@ -221,7 +222,7 @@ export default function Events() {
       {analysisOpen && (
         <Modal title="Analysis" onClose={() => setAnalysisOpen(false)}>
           <div className="empty" style={{ padding: 24 }}>
-            <strong>Coming soon</strong>
+            <strong>Coming Soon</strong>
             Violation analysis for {title} will appear here.
           </div>
         </Modal>
@@ -230,7 +231,7 @@ export default function Events() {
   );
 }
 
-/** Day + hour + minute picker in 24-hour format (browser time inputs may show AM/PM, so plain selects are used). */
+/** Day + 24-hour clock-face time picker. */
 function TimePick({ id, label, value, onChange }: { id: string; label: string; value: Date; onChange: (d: Date) => void }) {
   const today = dayStart(new Date());
   const days = [addDays(today, -1), today];
@@ -242,13 +243,7 @@ function TimePick({ id, label, value, onChange }: { id: string; label: string; v
       <select id={id} aria-label={`${label} day`} value={dayKey(vDay)} onChange={(e) => set(days.find((d) => dayKey(d) === e.target.value)!, value.getHours(), value.getMinutes())}>
         {days.map((d) => <option key={dayKey(d)} value={dayKey(d)}>{dayKey(d) === dayKey(today) ? "Today" : "Yesterday"} ({fmtDate(d)})</option>)}
       </select>
-      <select aria-label={`${label} hour`} value={value.getHours()} onChange={(e) => set(vDay, Number(e.target.value), value.getMinutes())}>
-        {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{pad(h)}</option>)}
-      </select>
-      <span aria-hidden="true">:</span>
-      <select aria-label={`${label} minute`} value={value.getMinutes()} onChange={(e) => set(vDay, value.getHours(), Number(e.target.value))}>
-        {Array.from({ length: 60 }, (_, m) => <option key={m} value={m}>{pad(m)}</option>)}
-      </select>
+      <ClockPicker label={label} hour={value.getHours()} minute={value.getMinutes()} onChange={(h, m) => set(vDay, h, m)} />
     </fieldset>
   );
 }
@@ -268,11 +263,11 @@ function SearchPanel({ onApply, onCancel }: { onApply: (r: { from: Date; to: Dat
   }
 
   return (
-    <div className="search-panel" role="region" aria-label="Search violations">
+    <div className="search-panel" role="region" aria-label="Search Violations">
       <TimePick id="s-from" label="From" value={from} onChange={setFrom} />
       <TimePick id="s-to" label="To" value={to} onChange={setTo} />
       <div className="search-panel__actions">
-        <button className="btn btn--primary btn--sm" onClick={apply}>Show violations</button>
+        <button className="btn btn--primary btn--sm" onClick={apply}>Show Violations</button>
         <button className="btn btn--ghost btn--sm" onClick={onCancel}>Cancel</button>
       </div>
       <p className="field__hint" style={{ gridColumn: "1 / -1" }}>Any time window within the last 24 hours, in 24-hour time. Snapshots of every violation in the window are listed below.</p>

@@ -61,7 +61,7 @@ export default function Organisations() {
           <h1>Organisations</h1>
           <p>Every organisation using SafetyNet. Create an organisation with its first administrator; that administrator then adds their own employees.</p>
         </div>
-        <button className="btn btn--primary" onClick={() => setAdding(true)}>Add organisation</button>
+        <button className="btn btn--primary" onClick={() => setAdding(true)}>Add Organisation</button>
       </div>
       {error && <div className="notice notice--error" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
 
@@ -74,7 +74,7 @@ export default function Organisations() {
       )}
 
       {orgs && (orgs.length === 0 ? (
-        <div className="panel empty"><strong>No organisations yet</strong>Add the first organisation and its administrator.</div>
+        <div className="panel empty"><strong>No Organisations Yet</strong>Add the first organisation and its administrator.</div>
       ) : (
         <div className="table-wrap">
           <table className="data-table">
@@ -96,7 +96,7 @@ export default function Organisations() {
 
       {mail && (
         <section className="panel" style={{ marginTop: 22 }}>
-          <h2>Email sending</h2>
+          <h2>Email Sending</h2>
           <p className="panel__hint">Welcome and password-reset emails are sent through Gmail.</p>
           {mailMsg && <div className={`notice ${mailMsg.ok ? "notice--ok" : "notice--error"}`} role="status" style={{ marginBottom: 12 }}>{mailMsg.text}</div>}
           {mail.sender ? (
@@ -104,13 +104,13 @@ export default function Organisations() {
               <span className="pill pill--ok">Connected</span>
               <span>Sending from <b>{mail.sender}</b></span>
               <span style={{ flex: 1 }} />
-              <button className="icon-btn" onClick={testMail}>Send test email</button>
+              <button className="icon-btn" onClick={testMail}>Send Test Email</button>
               <a className="icon-btn" href="/api/master/gmail/start">Reconnect</a>
               <button className="icon-btn icon-btn--danger" onClick={disconnect}>Disconnect</button>
             </div>
           ) : mail.clientSecretSet ? (
             <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-              <span className="pill pill--wait">Not connected</span>
+              <span className="pill pill--wait">Not Connected</span>
               <a className="btn btn--primary btn--sm" href="/api/master/gmail/start">Connect Gmail</a>
             </div>
           ) : (
@@ -121,7 +121,7 @@ export default function Organisations() {
 
       {adding && <OrgForm onClose={() => setAdding(false)} onSaved={(org, email) => { setAdding(false); setCreated({ org, email }); load(); }} />}
       {created && (
-        <Modal title="Organisation created" onClose={() => setCreated(null)}>
+        <Modal title="Organisation Created" onClose={() => setCreated(null)}>
           <div className="notice notice--ok"><b>{created.org}</b> is ready. Its administrator signs in at this website with <b>{created.email}</b> and the password you set.</div>
           <div className="form-actions"><button className="btn btn--primary" onClick={() => setCreated(null)}>Done</button></div>
         </Modal>
@@ -149,31 +149,31 @@ function OrgForm({ onClose, onSaved }: { onClose: () => void; onSaved: (org: str
   }
 
   return (
-    <Modal title="Add organisation" onClose={onClose} wide>
+    <Modal title="Add Organisation" onClose={onClose} wide>
       {error && <div className="notice notice--error" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
       <form onSubmit={submit}>
         <div className="form-grid">
           <div className="field span-2">
-            <label htmlFor="o-name">Organisation name <span className="req">*</span></label>
+            <label htmlFor="o-name">Organisation Name <span className="req">*</span></label>
             <input id="o-name" name="org_name" required placeholder="Steel Authority of India Limited" autoFocus />
           </div>
           <div className="field">
-            <label htmlFor="o-admin">Administrator name <span className="req">*</span></label>
+            <label htmlFor="o-admin">Administrator Name <span className="req">*</span></label>
             <input id="o-admin" name="admin_name" required autoComplete="off" />
           </div>
           <div className="field">
-            <label htmlFor="o-email">Administrator email <span className="req">*</span></label>
+            <label htmlFor="o-email">Administrator Email <span className="req">*</span></label>
             <input id="o-email" name="admin_email" type="email" required autoComplete="off" />
           </div>
           <div className="field">
-            <label htmlFor="o-pw">Administrator password <span className="req">*</span></label>
+            <label htmlFor="o-pw">Administrator Password <span className="req">*</span></label>
             <input id="o-pw" name="admin_password" type="password" required minLength={8} autoComplete="new-password" aria-describedby="o-pw-hint" />
             <small id="o-pw-hint" className="field__hint">At least 8 characters, with letters and numbers. Share it with the administrator privately.</small>
           </div>
         </div>
         <div className="form-actions">
           <button type="button" className="btn btn--ghost" onClick={onClose}>Cancel</button>
-          <button className="btn btn--primary" disabled={busy}>{busy ? "Creating…" : "Create organisation"}</button>
+          <button className="btn btn--primary" disabled={busy}>{busy ? "Creating…" : "Create Organisation"}</button>
         </div>
       </form>
     </Modal>

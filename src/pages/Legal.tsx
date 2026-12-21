@@ -12,7 +12,7 @@ function LegalPage({ title, children }: { title: string; children: React.ReactNo
       <div className="hero-wrap">
         <header className="topbar">
           <Brand />
-          <Link className="btn btn--light btn--sm" to="/login">Sign in</Link>
+          <Link className="btn btn--light btn--sm" to="/login">Sign In</Link>
         </header>
         <div className="tape" role="presentation" />
       </div>
@@ -35,7 +35,7 @@ export function Privacy() {
         safetynet.devnetraconsultancy.workers.dev and the SafetyNet application.
       </p>
 
-      <h2>Information we process</h2>
+      <h2>Information We Process</h2>
       <ul>
         <li><b>Account information:</b> name, email address, role and organisation, and a one-way hash of the password. Passwords are never stored in readable form.</li>
         <li><b>Employee details entered by an organisation administrator:</b> designation, employee ID, mobile number, address and only the last four digits of the Aadhaar number. The full Aadhaar number is never stored.</li>
@@ -48,7 +48,7 @@ export function Privacy() {
         recorded violation is stored.
       </p>
 
-      <h2>How we use information</h2>
+      <h2>How We Use Information</h2>
       <ul>
         <li>To provide sign-in, user management and PPE compliance monitoring to your organisation.</li>
         <li>To send account emails: invitations to set a password and password-reset links.</li>
@@ -67,7 +67,7 @@ export function Privacy() {
         will stop using its new snapshots.
       </p>
 
-      <h2>Google user data</h2>
+      <h2>Google User Data</h2>
       <p>
         SafetyNet connects to a single Gmail account owned by {OPERATOR}, with the permission to send email
         (<code>gmail.send</code>), only so that it can send invitation and password-reset emails. SafetyNet does not read,
@@ -81,7 +81,7 @@ export function Privacy() {
         used to train AI models.
       </p>
 
-      <h2>Where information is stored</h2>
+      <h2>Where Information Is Stored</h2>
       <p>
         Data is stored on Cloudflare infrastructure (database and file storage), with the database located in the Asia-Pacific
         region. Access is limited by role: each organisation can see only its own data.
@@ -94,7 +94,7 @@ export function Privacy() {
         An organisation can ask us to delete all of its data.
       </p>
 
-      <h2>Your rights</h2>
+      <h2>Your Rights</h2>
       <p>
         Under the Digital Personal Data Protection Act, 2023, you may ask to access, correct or erase your personal data, and
         to raise a grievance. Employees should first contact their organisation's SafetyNet administrator. You can also write
@@ -131,7 +131,7 @@ export function Terms() {
         <li>Organisations must have a lawful basis, and give any notice required by law, before monitoring workers with cameras.</li>
       </ul>
 
-      <h2>Acceptable use</h2>
+      <h2>Acceptable Use</h2>
       <p>
         Do not attempt to access another organisation's data, disrupt the service, reverse-engineer it, or use it for any
         unlawful purpose.
@@ -156,7 +156,7 @@ export function Terms() {
         write to <a href={`mailto:${CONTACT}`}>{CONTACT}</a>.
       </p>
 
-      <h2>Availability and changes</h2>
+      <h2>Availability and Changes</h2>
       <p>
         We work to keep SafetyNet available but do not guarantee uninterrupted service. We may improve or change features, and
         will update these terms when needed.
@@ -168,7 +168,7 @@ export function Terms() {
         consequential losses, or for incidents that the service did not detect.
       </p>
 
-      <h2>Governing law</h2>
+      <h2>Governing Law</h2>
       <p>These terms are governed by the laws of India. Courts at Kolkata, West Bengal have jurisdiction.</p>
 
       <h2>Contact</h2>

@@ -44,7 +44,7 @@ export default function SetPassword() {
   return (
     <AuthFrame>
       <div>
-        <h1>{isNew ? "Set your password" : "Choose a new password"}</h1>
+        <h1>{isNew ? "Set Your Password" : "Choose a New Password"}</h1>
         {info && <p>{isNew ? `Welcome, ${info.name}. ` : ""}Account: <strong>{info.email}</strong></p>}
       </div>
       {error && <div className="notice notice--error" role="alert">{error}</div>}
@@ -53,8 +53,8 @@ export default function SetPassword() {
           <p>This browser is signed in as <b>{current!.email}</b>. This link is for <b>{info!.email}</b>.</p>
           <p style={{ marginTop: 8 }}>Usually the new user should open the link on their own device. To continue here, sign out of {current!.email} first.</p>
           <div style={{ display: "flex", gap: 10, marginTop: 12, flexWrap: "wrap" }}>
-            <button className="btn btn--primary btn--sm" onClick={async () => { await logout(); setConfirmedSwitch(true); }}>Sign out and continue</button>
-            <Link className="btn btn--ghost btn--sm" to="/app">Stay signed in</Link>
+            <button className="btn btn--primary btn--sm" onClick={async () => { await logout(); setConfirmedSwitch(true); }}>Sign Out and Continue</button>
+            <Link className="btn btn--ghost btn--sm" to="/app">Stay Signed In</Link>
           </div>
         </div>
       )}
@@ -62,18 +62,18 @@ export default function SetPassword() {
         <form onSubmit={submit} className="auth-form">
           <input type="email" autoComplete="username" value={info.email} readOnly hidden />
           <div className="field">
-            <label htmlFor="password">New password</label>
+            <label htmlFor="password">New Password</label>
             <input id="password" name="password" type="password" required minLength={8} autoComplete="new-password" aria-describedby="pw-hint" />
             <small id="pw-hint" className="field__hint">At least 8 characters, with letters and numbers.</small>
           </div>
           <div className="field">
-            <label htmlFor="confirm">Confirm password</label>
+            <label htmlFor="confirm">Confirm Password</label>
             <input id="confirm" name="confirm" type="password" required autoComplete="new-password" />
           </div>
-          <button className="btn btn--primary" disabled={busy}>{busy ? "Saving…" : "Save password and sign in"}</button>
+          <button className="btn btn--primary" disabled={busy}>{busy ? "Saving…" : "Save Password and Sign In"}</button>
         </form>
       )}
-      {!info && error && <Link to="/login" className="link-btn">Go to sign in</Link>}
+      {!info && error && <Link to="/login" className="link-btn">Go to Sign In</Link>}
     </AuthFrame>
   );
 }
