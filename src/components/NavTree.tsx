@@ -26,12 +26,12 @@ function Row({ depth, to, active, icon, label, toggle, onLabel }: {
   const body = <>{icon}<span className="tree__text" title={label}>{label}</span></>;
   return (
     <div className={`tree__row tree__row--d${depth} ${active ? "is-active" : ""}`}>
-      {toggle ?? <span className="tree__spacer" />}
       {to ? (
         <Link to={to} className="tree__label" aria-current={active ? "page" : undefined}>{body}</Link>
       ) : (
         <button type="button" className="tree__label" onClick={onLabel}>{body}</button>
       )}
+      {toggle}
     </div>
   );
 }
