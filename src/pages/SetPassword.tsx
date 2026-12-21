@@ -8,7 +8,8 @@ import { AuthFrame } from "./Login";
 export default function SetPassword() {
   const [params] = useSearchParams();
   const token = params.get("token") ?? "";
-  const { setUser } = useAuth();
+  const { user: current, setUser, logout } = useAuth();
+  const [confirmedSwitch, setConfirmedSwitch] = useState(false);
   const nav = useNavigate();
   const [info, setInfo] = useState<{ purpose: string; email: string; name: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -38,6 +39,8 @@ export default function SetPassword() {
   }
 
   const isNew = info?.purpose === "invite";
+  // Someone else is signed in on this browser (e.g. the administrator who created this account).
+  const otherSession = !!current && !!info && current.email.toLowerCase() !== info.email.toLowerCase() && !confirmedSwitch;
   return (
     <AuthFrame>
       <div>
@@ -45,7 +48,17 @@ export default function SetPassword() {
         {info && <p>{isNew ? `Welcome, ${info.name}. ` : ""}Account: <strong>{info.email}</strong></p>}
       </div>
       {error && <div className="notice notice--error" role="alert">{error}</div>}
-      {info && (
+      {otherSession && (
+        <div className="notice" role="alert">
+          <p>This browser is signed in as <b>{current!.email}</b>. This link is for <b>{info!.email}</b>.</p>
+          <p style={{ marginTop: 8 }}>Usually the new user should open the link on their own device. To continue here, sign out of {current!.email} first.</p>
+          <div style={{ display: "flex", gap: 10, marginTop: 12, flexWrap: "wrap" }}>
+            <button className="btn btn--primary btn--sm" onClick={async () => { await logout(); setConfirmedSwitch(true); }}>Sign out and continue</button>
+            <Link className="btn btn--ghost btn--sm" to="/app">Stay signed in</Link>
+          </div>
+        </div>
+      )}
+      {info && !otherSession && (
         <form onSubmit={submit} className="auth-form">
           <input type="email" autoComplete="username" value={info.email} readOnly hidden />
           <div className="field">

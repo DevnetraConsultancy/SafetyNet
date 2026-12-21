@@ -31,6 +31,8 @@ const RESET_HOURS = 1;
 const PPE_IDS = ["helmet", "vest", "shoes", "phone"];
 const SOURCES = ["camera", "image", "video"];
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+// A valid hash of a random value; checked when an email has no account (equal-time sign-in).
+const DUMMY_HASH = "pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
 const app = new Hono<AppEnv>().basePath("/api");
 
@@ -62,9 +64,19 @@ function clean(v: unknown, max = 200): string | null {
   return t || null;
 }
 
+/** Session version: a session is only valid while it matches the account's current version.
+ *  Users: users.session_version (bumped on password change and removal). Master: derived from MASTER_PASSWORD,
+ *  so changing that secret signs the master out everywhere. */
+async function masterVersion(env: Env) {
+  return (await tokenHash(`master:${env.MASTER_PASSWORD ?? ""}`)).slice(0, 16);
+}
+
 async function startSession(c: Context<AppEnv>, userId: string) {
   const exp = Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400;
-  const token = await sign({ sub: userId, exp }, secret(c.env), "HS256");
+  const v = userId === MASTER_ID
+    ? await masterVersion(c.env)
+    : (await c.env.DB.prepare("SELECT session_version AS v FROM users WHERE id = ?").bind(userId).first<{ v: number }>())?.v ?? 0;
+  const token = await sign({ sub: userId, v, exp }, secret(c.env), "HS256");
   setCookie(c, COOKIE, token, {
     httpOnly: true,
     secure: new URL(c.req.url).protocol === "https:",
@@ -83,10 +95,12 @@ async function sessionUser(c: Context<AppEnv>): Promise<SessionUser | null> {
   if (!token) return null;
   try {
     const payload = await verify(token, secret(c.env), "HS256");
-    if (payload.sub === MASTER_ID) return c.env.MASTER_PASSWORD ? masterUser(c.env) : null;
-    // Only active members of an organisation have a session.
-    return await c.env.DB.prepare(`${USER_SQL} WHERE u.id = ? AND u.status = 'active' AND u.org_id IS NOT NULL`)
-      .bind(String(payload.sub)).first<SessionUser>();
+    if (payload.sub === MASTER_ID) {
+      return c.env.MASTER_PASSWORD && payload.v === (await masterVersion(c.env)) ? masterUser(c.env) : null;
+    }
+    // Only active members of an organisation, with a session issued after their last password change.
+    return await c.env.DB.prepare(`${USER_SQL} WHERE u.id = ? AND u.status = 'active' AND u.org_id IS NOT NULL AND u.session_version = ?`)
+      .bind(String(payload.sub), Number(payload.v)).first<SessionUser>();
   } catch {
     return null;
   }
@@ -179,7 +193,9 @@ app.post("/auth/login", async (c) => {
 
   const row = await c.env.DB.prepare("SELECT id, password_hash, status, org_id FROM users WHERE email = ?")
     .bind(email).first<{ id: string; password_hash: string | null; status: string; org_id: string | null }>();
-  if (!row || !row.org_id || !(await checkPassword(password, row.password_hash))) return fail();
+  // Always run the slow password check, so response time does not reveal whether an account exists.
+  const good = await checkPassword(password, row?.password_hash ?? DUMMY_HASH);
+  if (!row || !row.org_id || !row.password_hash || !good) return fail();
   if (row.status !== "active") return c.json({ error: "Set your password first, using the link in your welcome email." }, 403);
   await c.env.DB.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?").bind(row.id).run();
   await startSession(c, row.id);
@@ -220,7 +236,7 @@ app.get("/auth/token", async (c) => {
   const t = c.req.query("token") ?? "";
   const row = await c.env.DB.prepare(
     `SELECT t.purpose, u.email, u.name FROM password_tokens t JOIN users u ON u.id = t.user_id
-     WHERE t.token_hash = ? AND t.used_at IS NULL AND t.expires_at > datetime('now')`,
+     WHERE t.token_hash = ? AND t.used_at IS NULL AND t.expires_at > datetime('now') AND u.org_id IS NOT NULL`,
   ).bind(await tokenHash(t)).first<{ purpose: string; email: string; name: string }>();
   if (!row) return c.json({ error: "This link is invalid or has expired. Ask your administrator for a new one, or use Forgot password." }, 410);
   return c.json(row);
@@ -233,13 +249,19 @@ app.post("/auth/set-password", async (c) => {
   if (problem) return c.json({ error: problem }, 400);
   const hash = await tokenHash(body.token ?? "");
   const row = await c.env.DB.prepare(
-    "SELECT user_id FROM password_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > datetime('now')",
+    `SELECT t.user_id FROM password_tokens t JOIN users u ON u.id = t.user_id
+     WHERE t.token_hash = ? AND t.used_at IS NULL AND t.expires_at > datetime('now') AND u.org_id IS NOT NULL`,
   ).bind(hash).first<{ user_id: string }>();
   if (!row) return c.json({ error: "This link is invalid or has expired. Ask your administrator for a new one, or use Forgot password." }, 410);
   const pw = await hashPassword(body.password!);
   await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE users SET password_hash = ?, status = 'active', last_login_at = datetime('now') WHERE id = ?").bind(pw, row.user_id),
+    // New password: every older session of this account (other browsers and devices) is signed out.
+    c.env.DB.prepare("UPDATE users SET password_hash = ?, status = 'active', session_version = session_version + 1, last_login_at = datetime('now') WHERE id = ?")
+      .bind(pw, row.user_id),
     c.env.DB.prepare("UPDATE password_tokens SET used_at = datetime('now') WHERE token_hash = ?").bind(hash),
+    // Any other unused link for this account stops working too.
+    c.env.DB.prepare("DELETE FROM password_tokens WHERE user_id = ? AND used_at IS NULL").bind(row.user_id),
+    c.env.DB.prepare("DELETE FROM login_failures WHERE email = (SELECT email FROM users WHERE id = ?)").bind(row.user_id),
   ]);
   await startSession(c, row.user_id);
   return c.json({ user: await c.env.DB.prepare(`${USER_SQL} WHERE u.id = ?`).bind(row.user_id).first<SessionUser>() });
@@ -607,6 +629,10 @@ app.put("/org/users/:id", requireUser, requireAdmin, async (c) => {
     `UPDATE users SET email = ?, name = ?, role = ?, designation = ?, employee_id = ?, mobile = ?, address = ?, aadhaar_last4 = ?
      WHERE id = ? AND org_id = ?`,
   ).bind(f.email, f.name, f.role, f.designation, f.employee_id, f.mobile, f.address, f.aadhaar_last4, id, me.org_id).run();
+  if (f.email !== cur.email) {
+    // Links sent to the old address must not work any more.
+    await c.env.DB.prepare("DELETE FROM password_tokens WHERE user_id = ? AND used_at IS NULL").bind(id).run();
+  }
   return c.json({ user: await c.env.DB.prepare(`SELECT ${USER_FIELDS} FROM users WHERE id = ?`).bind(id).first() });
 });
 
@@ -625,7 +651,7 @@ app.delete("/org/users/:id", requireUser, requireAdmin, async (c) => {
   await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM password_tokens WHERE user_id = ?").bind(id),
     c.env.DB.prepare(
-      `UPDATE users SET org_id = NULL, status = 'invited', password_hash = NULL, email = 'deleted-' || id || '@deleted.invalid',
+      `UPDATE users SET org_id = NULL, status = 'invited', password_hash = NULL, session_version = session_version + 1, email = 'deleted-' || id || '@deleted.invalid',
        mobile = NULL, address = NULL, aadhaar_last4 = NULL WHERE id = ?`,
     ).bind(id),
   ]);
@@ -635,9 +661,11 @@ app.delete("/org/users/:id", requireUser, requireAdmin, async (c) => {
 /** Send a fresh "set your password" email (e.g. the first one expired). */
 app.post("/org/users/:id/invite", requireUser, requireAdmin, async (c) => {
   const me = c.get("user");
-  const u = await c.env.DB.prepare("SELECT id, email, name FROM users WHERE id = ? AND org_id = ?").bind(c.req.param("id"), me.org_id)
-    .first<{ id: string; email: string; name: string }>();
+  const u = await c.env.DB.prepare("SELECT id, email, name, status FROM users WHERE id = ? AND org_id = ?").bind(c.req.param("id"), me.org_id)
+    .first<{ id: string; email: string; name: string; status: string }>();
   if (!u) return c.json({ error: "User not found." }, 404);
+  // An administrator must never receive a link that sets an active user's password; active users use Forgot password.
+  if (u.status !== "invited") return c.json({ error: "This user has already set a password. They can use Forgot password." }, 400);
   return c.json({ invite: await sendInvite(c, u, me.org_name ?? "Your organisation") });
 });
 
