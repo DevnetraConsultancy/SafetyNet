@@ -1,10 +1,44 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
 import { api } from "../lib/api";
 import { Modal } from "../components/Modal";
 import { structureChanged } from "../lib/structure";
 
 interface Dept { id: string; name: string }
-interface Cam { id: string; department_id: string; name: string; location: string | null; mac_address: string | null; stream_url: string | null }
+type Drag = { kind: "d" | "c"; id: string; dept?: string };
+
+/** "2026-12-21 06:05:00" (UTC) as local DD-MM-YYYY and HH:MM (24-hour). */
+function addedOn(utc: string) {
+  const d = new Date(utc.replace(" ", "T") + "Z");
+  if (isNaN(d.getTime())) return { date: "—", time: "" };
+  const p = (n: number) => String(n).padStart(2, "0");
+  return { date: `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()}`, time: `${p(d.getHours())}:${p(d.getMinutes())}` };
+}
+
+/** Moves one id to the position of another (or by a step) inside a list. */
+function move<T extends { id: string }>(list: T[], id: string, to: string | number): T[] {
+  const from = list.findIndex((x) => x.id === id);
+  const target = typeof to === "number" ? from + to : list.findIndex((x) => x.id === to);
+  if (from < 0 || target < 0 || target >= list.length || from === target) return list;
+  const next = list.slice();
+  const [item] = next.splice(from, 1);
+  next.splice(target, 0, item);
+  return next;
+}
+
+function Grip({ label, onDragStart, onDragEnd, onKey }: {
+  label: string; onDragStart: (e: DragEvent<HTMLElement>) => void; onDragEnd: () => void; onKey: (step: number) => void;
+}) {
+  return (
+    <button type="button" className="grip" draggable aria-label={label} title="Drag to change the order (or use the arrow keys)"
+      onDragStart={onDragStart} onDragEnd={onDragEnd}
+      onKeyDown={(e: KeyboardEvent) => {
+        if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); onKey(e.key === "ArrowUp" ? -1 : 1); }
+      }}>
+      <svg viewBox="0 0 10 16" aria-hidden="true"><circle cx="2.5" cy="3" r="1.4" /><circle cx="7.5" cy="3" r="1.4" /><circle cx="2.5" cy="8" r="1.4" /><circle cx="7.5" cy="8" r="1.4" /><circle cx="2.5" cy="13" r="1.4" /><circle cx="7.5" cy="13" r="1.4" /></svg>
+    </button>
+  );
+}
+interface Cam { id: string; department_id: string; name: string; location: string | null; mac_address: string | null; stream_url: string | null; created_at: string }
 
 /** Organisation administrator: departments, and the cameras inside each department. */
 export default function Configuration() {
@@ -22,6 +56,55 @@ export default function Configuration() {
       .catch((e: Error) => setError(e.message));
   }, []);
   useEffect(load, [load]);
+
+  const drag = useRef<Drag | null>(null);
+  const [dragId, setDragId] = useState<string | null>(null);
+
+  async function saveOrder(body: { departments: string[] } | { cameras: string[] }) {
+    try {
+      await api("/org/order", { method: "PUT", body: JSON.stringify(body) });
+      structureChanged();
+    } catch (e) {
+      setError((e as Error).message);
+      load();
+    }
+  }
+  const saveDeps = (list: Dept[]) => saveOrder({ departments: list.map((d) => d.id) });
+  const saveCams = (list: Cam[], dept: string) => saveOrder({ cameras: list.filter((c) => c.department_id === dept).map((c) => c.id) });
+
+  function start(e: DragEvent<HTMLElement>, d: Drag) {
+    drag.current = d;
+    setDragId(d.id);
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", d.id);
+    const row = (e.currentTarget as HTMLElement).closest(d.kind === "d" ? ".dept" : "tr");
+    if (row) e.dataTransfer.setDragImage(row, 24, 24);
+  }
+  function over(e: DragEvent<HTMLElement>, kind: "d" | "c", id: string, dept?: string) {
+    const d = drag.current;
+    if (!d || d.kind !== kind || (kind === "c" && d.dept !== dept)) return;
+    e.preventDefault();
+    if (d.id === id) return;
+    if (kind === "d") setDeps((l) => (l ? move(l, d.id, id) : l));
+    else setCams((l) => move(l, d.id, id));
+  }
+  function end() {
+    const d = drag.current;
+    drag.current = null;
+    setDragId(null);
+    if (!d) return;
+    if (d.kind === "d") { if (deps) saveDeps(deps); } else saveCams(cams, d.dept!);
+  }
+  function step(kind: "d" | "c", id: string, by: number, dept?: string) {
+    if (kind === "d" && deps) { const l = move(deps, id, by); setDeps(l); saveDeps(l); return; }
+    const inDept = cams.filter((c) => c.department_id === dept);
+    const i = inDept.findIndex((c) => c.id === id);
+    const other = inDept[i + by];
+    if (!other) return;
+    const l = move(cams, id, other.id);
+    setCams(l);
+    saveCams(l, dept!);
+  }
 
   async function del(path: string) {
     setError(null);
@@ -55,8 +138,11 @@ export default function Configuration() {
       {deps?.map((d) => {
         const list = cams.filter((c) => c.department_id === d.id);
         return (
-          <section key={d.id} className="dept" aria-labelledby={`dept-${d.id}`}>
+          <section key={d.id} className={`dept ${dragId === d.id ? "is-dragging" : ""}`} aria-labelledby={`dept-${d.id}`}
+            onDragOver={(e) => over(e, "d", d.id)} onDrop={(e) => e.preventDefault()}>
             <div className="dept__head">
+              <Grip label={`Move department ${d.name}`} onDragStart={(e) => start(e, { kind: "d", id: d.id })} onDragEnd={end}
+                onKey={(by) => step("d", d.id, by)} />
               <h2 id={`dept-${d.id}`}>{d.name}</h2>
               <span className="dept__count">{list.length} {list.length === 1 ? "camera" : "cameras"}</span>
               {confirm === `d:${d.id}` ? (
@@ -78,13 +164,19 @@ export default function Configuration() {
             ) : (
               <div style={{ overflowX: "auto" }}>
                 <table className="data-table">
-                  <thead><tr><th>Camera</th><th>MAC address</th><th>Stream URL</th><th><span className="sr-only">Actions</span></th></tr></thead>
+                  <thead><tr><th className="grip-cell"><span className="sr-only">Order</span></th><th>Camera</th><th>MAC address</th><th>Stream URL / Source</th><th>Added on</th><th><span className="sr-only">Actions</span></th></tr></thead>
                   <tbody>
-                    {list.map((c) => (
-                      <tr key={c.id}>
+                    {list.map((c) => { const at = addedOn(c.created_at); return (
+                      <tr key={c.id} className={dragId === c.id ? "is-dragging" : ""}
+                        onDragOver={(e) => over(e, "c", c.id, d.id)} onDrop={(e) => e.preventDefault()}>
+                        <td className="grip-cell">
+                          <Grip label={`Move ${c.name}`} onDragStart={(e) => start(e, { kind: "c", id: c.id, dept: d.id })} onDragEnd={end}
+                            onKey={(by) => step("c", c.id, by, d.id)} />
+                        </td>
                         <td className="cam-name"><b>{c.name}</b>{c.location && <span className="muted"> ({c.location})</span>}</td>
                         <td className="mono">{c.mac_address ?? "—"}</td>
                         <td className="mono muted" style={{ maxWidth: 280, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.stream_url ?? "—"}</td>
+                        <td className="added-on"><span>{at.date}</span><span className="muted">{at.time}</span></td>
                         <td>
                           {confirm === `c:${c.id}` ? (
                             <div className="row-actions">
@@ -100,7 +192,7 @@ export default function Configuration() {
                           )}
                         </td>
                       </tr>
-                    ))}
+                    ); })}
                   </tbody>
                 </table>
               </div>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { orgLogoUrl } from "./Shell";
 import { CopyButton, Modal } from "../components/Modal";
 
 interface Row {
@@ -11,11 +12,13 @@ interface Row {
 interface Invite { emailed: boolean; link: string; emailError?: string }
 interface MailStatus { sender: string | null }
 
+const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 const maskAadhaar = (last4: string | null) => (last4 ? `XXXX-XXXX-${last4}` : "—");
 
 /** Organisation administrator: add, edit and delete the people who can use SafetyNet. */
 export default function Users() {
-  const { user: me } = useAuth();
+  const { user: me, setUser } = useAuth();
+  const [orgForm, setOrgForm] = useState(false);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [mail, setMail] = useState<MailStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -53,10 +56,20 @@ export default function Users() {
 
   return (
     <>
-      <div className="page-head">
+      <header className="org-head">
+        <div className="org-head__logo">
+          {me?.org_logo ? <img src={orgLogoUrl(me.org_logo)} alt={`${me.org_name} logo`} /> : <span aria-hidden="true">{initials(me?.org_name ?? "")}</span>}
+        </div>
+        <div className="org-head__text">
+          <h1>{me?.org_name ?? "Organisation"}</h1>
+          <p>Organisation management: your organisation's name and logo, and who can use SafetyNet.</p>
+        </div>
+        <button className="btn btn--ghost" onClick={() => setOrgForm(true)}>Edit organisation</button>
+      </header>
+      <div className="section-head">
         <div>
-          <h1>User management</h1>
-          <p>People in {me?.org_name ?? "your organisation"} who can use SafetyNet. A new user receives an email with a link to set their password.</p>
+          <h2>Users</h2>
+          <p>A new user receives an email with a link to set their password.</p>
         </div>
         <button className="btn btn--primary" onClick={() => setEditing("new")}>Add user</button>
       </div>
@@ -127,6 +140,8 @@ export default function Users() {
         />
       )}
       {invite && <InviteResult {...invite} onClose={() => setInvite(null)} />}
+      {orgForm && me && <OrgForm name={me.org_name ?? ""} logo={me.org_logo ?? null} onClose={() => setOrgForm(false)}
+        onSaved={(patch) => { setOrgForm(false); setUser({ ...me, ...patch }); }} />}
     </>
   );
 }
@@ -221,6 +236,78 @@ function InviteResult({ name, email, invite, onClose }: { name: string; email: s
         </div>
       )}
       <div className="form-actions"><button className="btn btn--primary" onClick={onClose}>Done</button></div>
+    </Modal>
+  );
+}
+
+/** Organisation name and logo. */
+function OrgForm({ name, logo, onClose, onSaved }: {
+  name: string; logo: string | null; onClose: () => void; onSaved: (p: { org_name: string; org_logo: string | null }) => void;
+}) {
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<string | null>(logo ? orgLogoUrl(logo) : null);
+  const [removeLogo, setRemoveLogo] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => () => { if (preview?.startsWith("blob:")) URL.revokeObjectURL(preview); }, [preview]);
+
+  function pick(f: File | undefined) {
+    if (!f) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(f.type)) return setError("Upload a PNG, JPG or WebP image.");
+    if (f.size > 1024 * 1024) return setError("The logo must be smaller than 1 MB.");
+    setError(null);
+    setFile(f);
+    setRemoveLogo(false);
+    setPreview(URL.createObjectURL(f));
+  }
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const newName = String(new FormData(e.currentTarget).get("name") ?? "");
+      const r = await api<{ name: string }>("/org/profile", { method: "PUT", body: JSON.stringify({ name: newName }) });
+      let v = logo;
+      if (file) v = (await api<{ org_logo: string }>("/org/logo", { method: "PUT", body: file, headers: { "content-type": file.type } })).org_logo;
+      else if (removeLogo && logo) { await api("/org/logo", { method: "DELETE" }); v = null; }
+      onSaved({ org_name: r.name, org_logo: v });
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title="Edit organisation" onClose={onClose}>
+      {error && <div className="notice notice--error" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
+      <form onSubmit={submit}>
+        <div className="field">
+          <label htmlFor="o-name">Organisation name <span className="req">*</span></label>
+          <input id="o-name" name="name" required maxLength={120} defaultValue={name} autoFocus />
+        </div>
+        <div className="field">
+          <span className="field__label">Logo</span>
+          <div className="logo-pick">
+            <div className="org-head__logo">{preview && !removeLogo ? <img src={preview} alt="Logo preview" /> : <span aria-hidden="true">{initials(name)}</span>}</div>
+            <div className="logo-pick__actions">
+              <label className="btn btn--ghost">
+                {preview && !removeLogo ? "Replace logo" : "Upload logo"}
+                <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(e) => pick(e.target.files?.[0])} />
+              </label>
+              {preview && !removeLogo && (
+                <button type="button" className="icon-btn icon-btn--danger" onClick={() => { setRemoveLogo(true); setFile(null); }}>Remove</button>
+              )}
+              <small className="field__hint">PNG, JPG or WebP, up to 1 MB. A square image looks best.</small>
+            </div>
+          </div>
+        </div>
+        <div className="form-actions">
+          <button type="button" className="btn btn--ghost" onClick={onClose}>Cancel</button>
+          <button className="btn btn--primary" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+        </div>
+      </form>
     </Modal>
   );
 }

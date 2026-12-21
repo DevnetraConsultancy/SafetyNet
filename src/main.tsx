@@ -1,4 +1,4 @@
-import { StrictMode, lazy, Suspense } from "react";
+import { StrictMode, lazy as reactLazy, Suspense, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes, Navigate } from "react-router-dom";
 import "@fontsource/barlow/400.css";
@@ -12,6 +12,21 @@ import Login from "./pages/Login";
 import Shell, { AdminOnly, MasterOnly, OrgOnly } from "./pages/Shell";
 import SetPassword from "./pages/SetPassword";
 import { Privacy, Terms } from "./pages/Legal";
+
+/**
+ * Lazy page loader. After a new release the old page files no longer exist, so an open tab
+ * cannot load them and the page stays blank. Then reload once to get the new release.
+ */
+function lazy<T extends ComponentType<object>>(load: () => Promise<{ default: T }>) {
+  return reactLazy(() => load().then((m) => { sessionStorage.removeItem("sn.reloaded"); return m; }).catch((err) => {
+    if (!sessionStorage.getItem("sn.reloaded")) {
+      sessionStorage.setItem("sn.reloaded", "1");
+      location.reload();
+      return new Promise<{ default: T }>(() => {});
+    }
+    throw err;
+  }));
+}
 
 const Detect = lazy(() => import("./pages/Detect"));
 const Events = lazy(() => import("./pages/Events"));
@@ -35,7 +50,8 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/app" element={<Shell />}>
               <Route index element={<OrgOnly><Detect /></OrgOnly>} />
               <Route path="events" element={<OrgOnly><Events /></OrgOnly>} />
-              <Route path="users" element={<AdminOnly><Users /></AdminOnly>} />
+              <Route path="organisation" element={<AdminOnly><Users /></AdminOnly>} />
+              <Route path="users" element={<Navigate to="/app/organisation" replace />} />
               <Route path="configuration" element={<AdminOnly><Configuration /></AdminOnly>} />
               <Route path="organisations" element={<MasterOnly><Organisations /></MasterOnly>} />
               <Route path="lab" element={<MasterOnly><Lab /></MasterOnly>} />

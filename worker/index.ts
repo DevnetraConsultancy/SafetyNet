@@ -20,7 +20,7 @@ export interface Env {
 
 // master = software owner (all organisations); admin = organisation administrator; user = organisation employee.
 type Role = "master" | "admin" | "user";
-interface SessionUser { id: string; email: string; name: string; picture: string | null; role: Role; org_id: string | null; org_name: string | null }
+interface SessionUser { id: string; email: string; name: string; picture: string | null; role: Role; org_id: string | null; org_name: string | null; org_logo?: string | null }
 type AppEnv = { Bindings: Env; Variables: { user: SessionUser } };
 
 const COOKIE = "sn_session";
@@ -86,7 +86,7 @@ async function startSession(c: Context<AppEnv>, userId: string) {
   });
 }
 
-const USER_SQL = `SELECT u.id, u.email, u.name, u.picture, u.role, u.org_id, o.name AS org_name
+const USER_SQL = `SELECT u.id, u.email, u.name, u.picture, u.role, u.org_id, o.name AS org_name, o.logo_version AS org_logo
                   FROM users u LEFT JOIN organizations o ON o.id = u.org_id`;
 
 /** The signed-in user, or null when there is no valid session. */
@@ -696,9 +696,9 @@ const MAC_RE = /^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/;
 
 app.get("/org/config", requireUser, requireAdmin, async (c) => {
   const org = c.get("user").org_id;
-  const deps = await c.env.DB.prepare("SELECT id, name, created_at FROM departments WHERE org_id = ? ORDER BY name COLLATE NOCASE").bind(org).all();
+  const deps = await c.env.DB.prepare("SELECT id, name, created_at FROM departments WHERE org_id = ? ORDER BY sort_order, name COLLATE NOCASE").bind(org).all();
   const cams = await c.env.DB.prepare(
-    "SELECT id, department_id, name, location, mac_address, stream_url, created_at FROM cameras WHERE org_id = ? ORDER BY created_at",
+    "SELECT id, department_id, name, location, mac_address, stream_url, created_at FROM cameras WHERE org_id = ? ORDER BY sort_order, created_at",
   ).bind(org).all();
   return c.json({ departments: deps.results, cameras: cams.results });
 });
@@ -707,8 +707,8 @@ app.get("/org/config", requireUser, requireAdmin, async (c) => {
 app.get("/org/structure", requireUser, async (c) => {
   const org = c.get("user").org_id;
   if (!org) return c.json({ departments: [], cameras: [] });
-  const deps = await c.env.DB.prepare("SELECT id, name FROM departments WHERE org_id = ? ORDER BY name COLLATE NOCASE").bind(org).all();
-  const cams = await c.env.DB.prepare("SELECT id, department_id, name, location FROM cameras WHERE org_id = ? ORDER BY created_at").bind(org).all();
+  const deps = await c.env.DB.prepare("SELECT id, name FROM departments WHERE org_id = ? ORDER BY sort_order, name COLLATE NOCASE").bind(org).all();
+  const cams = await c.env.DB.prepare("SELECT id, department_id, name, location FROM cameras WHERE org_id = ? ORDER BY sort_order, created_at").bind(org).all();
   return c.json({ departments: deps.results, cameras: cams.results });
 });
 
@@ -720,7 +720,7 @@ app.post("/org/departments", requireUser, requireAdmin, async (c) => {
     return c.json({ error: "A department with this name already exists." }, 409);
   }
   const id = crypto.randomUUID();
-  await c.env.DB.prepare("INSERT INTO departments (id, org_id, name) VALUES (?, ?, ?)").bind(id, org, name).run();
+  await c.env.DB.prepare("INSERT INTO departments (id, org_id, name, sort_order) VALUES (?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM departments WHERE org_id = ?))").bind(id, org, name, org).run();
   return c.json({ department: { id, name } }, 201);
 });
 
@@ -761,8 +761,8 @@ app.post("/org/departments/:id/cameras", requireUser, requireAdmin, async (c) =>
   const f = readCamera(await c.req.json());
   if (typeof f === "string") return c.json({ error: f }, 400);
   const id = crypto.randomUUID();
-  await c.env.DB.prepare("INSERT INTO cameras (id, org_id, department_id, name, location, mac_address, stream_url) VALUES (?, ?, ?, ?, ?, ?, ?)")
-    .bind(id, org, dep, f.name, f.location, f.mac_address, f.stream_url).run();
+  await c.env.DB.prepare("INSERT INTO cameras (id, org_id, department_id, name, location, mac_address, stream_url, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM cameras WHERE department_id = ?))")
+    .bind(id, org, dep, f.name, f.location, f.mac_address, f.stream_url, dep).run();
   return c.json({ camera: { id, department_id: dep, ...f } }, 201);
 });
 
@@ -778,6 +778,63 @@ app.put("/org/cameras/:id", requireUser, requireAdmin, async (c) => {
 app.delete("/org/cameras/:id", requireUser, requireAdmin, async (c) => {
   await c.env.DB.prepare("DELETE FROM cameras WHERE id = ? AND org_id = ?").bind(c.req.param("id"), c.get("user").org_id).run();
   return c.json({ ok: true });
+});
+
+/** Save a new display order. Body: { departments: [ids] } or { cameras: [ids] } (all ids of one list, in order). */
+app.put("/org/order", requireUser, requireAdmin, async (c) => {
+  const b = await c.req.json<{ departments?: unknown; cameras?: unknown }>();
+  const table = Array.isArray(b.departments) ? "departments" : Array.isArray(b.cameras) ? "cameras" : null;
+  const ids = (table === "departments" ? b.departments : b.cameras) as unknown[];
+  if (!table || ids.length > 500 || !ids.every((x) => typeof x === "string")) return c.json({ error: "Invalid order." }, 400);
+  const org = c.get("user").org_id;
+  if (ids.length) {
+    await c.env.DB.batch(ids.map((id, i) =>
+      c.env.DB.prepare(`UPDATE ${table} SET sort_order = ? WHERE id = ? AND org_id = ?`).bind(i + 1, id as string, org)));
+  }
+  return c.json({ ok: true });
+});
+
+// ---------- organisation admin: organisation name and logo ----------
+
+const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
+const logoKey = (org: string) => `org-logos/${org}`;
+
+app.put("/org/profile", requireUser, requireAdmin, async (c) => {
+  const name = clean((await c.req.json<{ name?: string }>()).name, 120);
+  if (!name) return c.json({ error: "Enter the organisation name." }, 400);
+  await c.env.DB.prepare("UPDATE organizations SET name = ? WHERE id = ?").bind(name, c.get("user").org_id).run();
+  return c.json({ ok: true, name });
+});
+
+app.put("/org/logo", requireUser, requireAdmin, async (c) => {
+  const type = (c.req.header("content-type") ?? "").split(";")[0].trim();
+  if (!LOGO_TYPES.includes(type)) return c.json({ error: "Upload a PNG, JPG or WebP image." }, 400);
+  const body = await c.req.arrayBuffer();
+  if (!body.byteLength || body.byteLength > 1024 * 1024) return c.json({ error: "The logo must be smaller than 1 MB." }, 400);
+  const org = c.get("user").org_id as string;
+  await c.env.BUCKET.put(logoKey(org), body, { httpMetadata: { contentType: type } });
+  const v = Date.now().toString(36);
+  await c.env.DB.prepare("UPDATE organizations SET logo_version = ? WHERE id = ?").bind(v, org).run();
+  return c.json({ ok: true, org_logo: v });
+});
+
+app.delete("/org/logo", requireUser, requireAdmin, async (c) => {
+  const org = c.get("user").org_id as string;
+  await c.env.BUCKET.delete(logoKey(org));
+  await c.env.DB.prepare("UPDATE organizations SET logo_version = NULL WHERE id = ?").bind(org).run();
+  return c.json({ ok: true });
+});
+
+/** The signed-in member's organisation logo. */
+app.get("/org/logo", requireUser, async (c) => {
+  const org = c.get("user").org_id;
+  const obj = org ? await c.env.BUCKET.get(logoKey(org)) : null;
+  if (!obj) return c.json({ error: "No logo." }, 404);
+  return new Response(obj.body, { headers: {
+    "content-type": obj.httpMetadata?.contentType ?? "image/png",
+    "cache-control": "private, max-age=31536000, immutable",
+    "x-content-type-options": "nosniff",
+  } });
 });
 
 // ---------- Master Administrator: organisations and email ----------

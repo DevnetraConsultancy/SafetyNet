@@ -20,7 +20,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 /** master = software owner; admin = organisation administrator; user = organisation employee. */
 export type Role = "master" | "admin" | "user";
-export interface User { id: string; email: string; name: string; picture: string | null; role: Role; org_id: string | null; org_name: string | null }
+export interface User { id: string; email: string; name: string; picture: string | null; role: Role; org_id: string | null; org_name: string | null; org_logo?: string | null }
 
 export interface EventRow {
   id: string;

@@ -4,6 +4,9 @@ import { IconBuilding, IconImage, IconLab, IconLogout, IconSettings, IconUsers }
 import { useAuth } from "../lib/auth";
 import { NavTree } from "../components/NavTree";
 import { useStructure } from "../lib/structure";
+import { Suspense } from "react";
+
+export const orgLogoUrl = (v: string) => `/api/org/logo?v=${encodeURIComponent(v)}`;
 
 export default function Shell() {
   const { user, loading, logout } = useAuth();
@@ -27,12 +30,17 @@ export default function Shell() {
           </>
         ) : (
           <>
-            {user.org_name && <div className="sidebar__org" title={user.org_name}>{user.org_name}</div>}
+            {user.org_name && (
+              <div className="sidebar__org" title={user.org_name}>
+                {user.org_logo && <img src={orgLogoUrl(user.org_logo)} alt="" />}
+                <span>{user.org_name}</span>
+              </div>
+            )}
             <NavTree structure={structure} />
             {isAdmin && (
               <div className="sidebar__admin">
                 <div className="nav-sep">Administration</div>
-                <NavLink to="/app/users" className="nav-link"><IconUsers /><span>User management</span></NavLink>
+                <NavLink to="/app/organisation" className="nav-link"><IconUsers /><span>Organisation management</span></NavLink>
                 <NavLink to="/app/configuration" className="nav-link"><IconSettings /><span>Configuration</span></NavLink>
               </div>
             )}
@@ -49,7 +57,7 @@ export default function Shell() {
           </button>
         </div>
       </nav>
-      <main className="main"><Outlet /></main>
+      <main className="main"><Suspense fallback={<div className="page-loading" role="status">Loading…</div>}><Outlet /></Suspense></main>
     </div>
   );
 }
