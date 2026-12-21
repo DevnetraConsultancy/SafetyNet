@@ -619,7 +619,7 @@ code { font-size: .9em; background: #F1F1EC; padding: 1px 5px; border-radius: 3p
 .data-table--edit .mono.cell-input { min-width: 160px; }
 tr.is-removed td { background: #FBF3F3; }
 .url-cell { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tool-cell { width: 56px; text-align: right; }
+.tool-cell { width: 56px; text-align: right; white-space: nowrap; }
 .round-btn { width: 34px; height: 34px; display: inline-grid; place-items: center; border-radius: 50%; border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer; padding: 0; }
 .round-btn:hover { border-color: var(--ink); background: var(--yellow); }
 .round-btn svg { width: 15px; height: 15px; fill: currentColor; }

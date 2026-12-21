@@ -125,9 +125,6 @@ const toDraft = (c: Cam): Draft => ({ key: c.id, id: c.id, name: c.name, locatio
 function IconTrash() {
   return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>;
 }
-function IconPlay() {
-  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>;
-}
 
 /** One department. View mode shows information only; Edit mode makes every field editable, saved with one Save. */
 function DeptCard({ dept, cams, editing, dragging, grip, onEdit, onDone, onTest, onDragOver }: {
@@ -256,7 +253,7 @@ function DeptCard({ dept, cams, editing, dragging, grip, onEdit, onDone, onTest,
                     <td className="mono muted url-cell">{c.stream_url ?? "—"}</td>
                     <td className="added-on"><span>{at.date}</span><span className="muted">{at.time}</span></td>
                     <td className="tool-cell">
-                      <button className="round-btn" onClick={() => onTest(c)} aria-label={`Test ${c.name}`} title="Test camera"><IconPlay /></button>
+                      <button className="icon-btn" onClick={() => onTest(c)} aria-label={`Test camera ${c.name}`}>Test camera</button>
                     </td>
                   </tr>
                 );
