@@ -29,11 +29,11 @@ export default function Shell() {
             {user.org_name && <div className="sidebar__org" title={user.org_name}>{user.org_name}</div>}
             <NavTree structure={structure} />
             {isAdmin && (
-              <>
+              <div className="sidebar__admin">
                 <div className="nav-sep">Administration</div>
                 <NavLink to="/app/users" className="nav-link"><IconUsers /><span>User management</span></NavLink>
                 <NavLink to="/app/configuration" className="nav-link"><IconSettings /><span>Configuration</span></NavLink>
-              </>
+              </div>
             )}
           </>
         )}

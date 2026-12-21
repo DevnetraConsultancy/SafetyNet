@@ -320,26 +320,38 @@ app.post("/events", requireUser, async (c) => {
   return c.json({ id }, 201);
 });
 
-app.get("/events", requireUser, async (c) => {
-  const user = c.get("user");
-  const limit = Math.min(Number(c.req.query("limit")) || 50, 200);
-  const before = c.req.query("before");
-  // Organisation admins see their organisation's events; users see only their own.
-  const sc = eventScope(user, "e.");
-  const where: string[] = [sc.sql];
+const TS_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/; // UTC, same format as created_at
+
+/** Filters shared by the log and its counters: who may see what, department, and a from / to time window (UTC). */
+function eventFilter(c: Context<AppEnv>, p: string) {
+  const sc = eventScope(c.get("user"), p);
+  const where = [sc.sql];
   const args: unknown[] = [...sc.args];
   const dept = c.req.query("department");
-  if (dept) { where.push("e.department_id = ?"); args.push(dept); }
-  if (before) { where.push("e.created_at < ?"); args.push(before); }
+  if (dept) { where.push(`${p}department_id = ?`); args.push(dept); }
+  const from = c.req.query("from"), to = c.req.query("to");
+  if (from && TS_RE.test(from)) { where.push(`${p}created_at >= ?`); args.push(from); }
+  if (to && TS_RE.test(to)) { where.push(`${p}created_at < ?`); args.push(to); }
+  return { sql: where.join(" AND "), args };
+}
+
+app.get("/events", requireUser, async (c) => {
+  const limit = Math.min(Math.max(Number(c.req.query("limit")) || 10, 1), 200);
+  const offset = Math.max(Number(c.req.query("offset")) || 0, 0);
+  const f = eventFilter(c, "e.");
   const sql = `SELECT e.id, e.source, e.required_ppe, e.missing_ppe, e.people_total, e.people_red, e.image_key,
                       e.reviewed, e.sent_to_training, e.created_at, u.name AS user_name, u.email AS user_email,
                       k.name AS camera_name, k.location AS camera_location, d.name AS department_name
                FROM events e JOIN users u ON u.id = e.user_id
                LEFT JOIN cameras k ON k.id = e.camera_id LEFT JOIN departments d ON d.id = e.department_id
-               ${where.length ? "WHERE " + where.join(" AND ") : ""}
-               ORDER BY e.created_at DESC LIMIT ?`;
-  const { results } = await c.env.DB.prepare(sql).bind(...args, limit).all();
+               WHERE ${f.sql}
+               ORDER BY e.created_at DESC LIMIT ? OFFSET ?`;
+  const [{ results }, total] = await Promise.all([
+    c.env.DB.prepare(sql).bind(...f.args, limit, offset).all(),
+    c.env.DB.prepare(`SELECT COUNT(*) AS n FROM events e WHERE ${f.sql}`).bind(...f.args).first<{ n: number }>(),
+  ]);
   return c.json({
+    total: total?.n ?? 0,
     events: results.map((r: Record<string, unknown>) => ({
       ...r,
       required_ppe: JSON.parse(String(r.required_ppe)),
@@ -349,20 +361,13 @@ app.get("/events", requireUser, async (c) => {
   });
 });
 
+/** Counters for the same filters: total violations and how many involved each PPE item. */
 app.get("/events/stats", requireUser, async (c) => {
-  const user = c.get("user");
-  const sc = eventScope(user, "");
-  const dept = c.req.query("department");
-  const scope = `WHERE ${sc.sql}${dept ? " AND department_id = ?" : ""}`;
-  const args = dept ? [...sc.args, dept] : sc.args;
-  const total = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM events ${scope}`).bind(...args).first<{ n: number }>();
-  const today = await c.env.DB.prepare(
-    `SELECT COUNT(*) AS n FROM events ${scope ? scope + " AND" : "WHERE"} created_at >= date('now')`,
-  ).bind(...args).first<{ n: number }>();
-  const { results } = await c.env.DB.prepare(`SELECT missing_ppe FROM events ${scope}`).bind(...args).all<{ missing_ppe: string }>();
+  const f = eventFilter(c, "");
+  const { results } = await c.env.DB.prepare(`SELECT missing_ppe FROM events WHERE ${f.sql}`).bind(...f.args).all<{ missing_ppe: string }>();
   const byItem: Record<string, number> = {};
   for (const r of results) for (const p of JSON.parse(r.missing_ppe) as string[]) byItem[p] = (byItem[p] ?? 0) + 1;
-  return c.json({ total: total?.n ?? 0, today: today?.n ?? 0, byItem });
+  return c.json({ total: results.length, byItem });
 });
 
 app.get("/events/:id/image", requireUser, async (c) => {

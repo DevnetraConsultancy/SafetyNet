@@ -39,8 +39,15 @@ function helmetColour(frame: Frame, b: Box) {
 
 export default function Detect() {
   // Camera chosen in the menu tree: violations are logged under this camera and its department.
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const structure = useStructure(true);
+  // Open the first department's first camera by default.
+  useEffect(() => {
+    if (params.get("camera") || !structure) return;
+    const firstDept = structure.departments.find((d) => structure.cameras.some((c) => c.department_id === d.id));
+    const first = firstDept && structure.cameras.find((c) => c.department_id === firstDept.id);
+    if (first) setParams({ camera: first.id }, { replace: true });
+  }, [params, structure, setParams]);
   const cam = structure?.cameras.find((c) => c.id === params.get("camera")) ?? null;
   const dept = cam ? structure?.departments.find((d) => d.id === cam.department_id) ?? null : null;
   const cameraRef = useRef<string | null>(null);
