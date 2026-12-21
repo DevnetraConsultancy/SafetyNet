@@ -89,9 +89,10 @@ button, input, select { font: inherit; color: inherit; }
 .hero-wrap .topbar .brand { color: #fff; }
 .hero {
   display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: clamp(24px, 4vw, 64px);
-  align-items: center; padding: clamp(24px, 5vw, 56px) clamp(20px, 5vw, 64px) clamp(40px, 6vw, 80px);
+  align-items: start; padding: clamp(8px, 1.5vw, 20px) clamp(20px, 5vw, 64px) clamp(40px, 6vw, 80px);
 }
-.hero h1 { font-size: clamp(42px, 5.4vw, 76px); font-weight: 700; letter-spacing: -0.015em; max-width: 14ch; }
+.hero h1 { font-size: clamp(38px, 4.6vw, 66px); font-weight: 700; letter-spacing: -0.015em; max-width: 16ch; }
+.gmark { display: inline-grid; place-items: center; width: 26px; height: 26px; margin: -4px 10px -4px -6px; border-radius: 50%; background: #fff; }
 .hero__lede { margin-top: 22px; font-size: 20px; max-width: 36ch; color: #CFCFC8; }
 .hero__cta { margin-top: 32px; display: flex; gap: 12px; flex-wrap: wrap; }
 .hero__frame {
