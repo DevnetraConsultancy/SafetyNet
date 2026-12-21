@@ -56,6 +56,8 @@ export function SiteFooter() {
             <li><Link to="/login">Sign in</Link></li>
             <li><Link to="/app">Live monitoring</Link></li>
             <li><Link to="/app/events">Violation log</Link></li>
+            <li><Link to="/privacy">Privacy Policy</Link></li>
+            <li><Link to="/terms">Terms of Service</Link></li>
           </ul>
         </nav>
 

@@ -466,3 +466,14 @@ code { font-size: .9em; background: #F1F1EC; padding: 1px 5px; border-radius: 3p
 .role-chip { white-space: nowrap; }
 .pill-stack { display: grid; gap: 4px; justify-items: start; }
 .link-btn--sm { font-size: 13px; }
+
+/* ---------- privacy / terms ---------- */
+.legal { width: min(760px, 100% - 40px); margin: 0 auto; padding: 48px 0 64px; line-height: 1.6; }
+.legal h1 { font-size: clamp(36px, 5vw, 52px); }
+.legal__meta { color: var(--steel); margin: 6px 0 28px; }
+.legal h2 { font-size: 24px; margin: 32px 0 8px; }
+.legal p, .legal li { font-size: 17px; }
+.legal p + p { margin-top: 10px; }
+.legal ul { padding-left: 22px; display: grid; gap: 6px; }
+.legal a { color: var(--ink); text-underline-offset: 3px; }
+.legal code { background: #EDEDE8; padding: 1px 6px; border-radius: 3px; font-size: 15px; }

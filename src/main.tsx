@@ -11,6 +11,7 @@ import Landing from "./pages/Landing";
 import Login from "./pages/Login";
 import Shell, { AdminOnly, MasterOnly, OrgOnly } from "./pages/Shell";
 import SetPassword from "./pages/SetPassword";
+import { Privacy, Terms } from "./pages/Legal";
 
 const Detect = lazy(() => import("./pages/Detect"));
 const Events = lazy(() => import("./pages/Events"));
@@ -28,6 +29,8 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/" element={<Landing />} />
             <Route path="/login" element={<Login />} />
             <Route path="/set-password" element={<SetPassword />} />
+            <Route path="/privacy" element={<Privacy />} />
+            <Route path="/terms" element={<Terms />} />
             <Route path="/app" element={<Shell />}>
               <Route index element={<OrgOnly><Detect /></OrgOnly>} />
               <Route path="events" element={<OrgOnly><Events /></OrgOnly>} />
