@@ -45,75 +45,27 @@ export default function Configuration() {
   const [deps, setDeps] = useState<Dept[] | null>(null);
   const [cams, setCams] = useState<Cam[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [deptForm, setDeptForm] = useState<Dept | "new" | null>(null);
-  const [camForm, setCamForm] = useState<{ dept: Dept; cam: Cam | null } | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
   const [testing, setTesting] = useState<Cam | null>(null);
-  const [confirm, setConfirm] = useState<string | null>(null); // "d:<id>" or "c:<id>"
 
   const load = useCallback(() => {
-    api<{ departments: Dept[]; cameras: Cam[] }>("/org/config")
+    return api<{ departments: Dept[]; cameras: Cam[] }>("/org/config")
       .then((r) => { setDeps(r.departments); setCams(r.cameras); structureChanged(); })
       .catch((e: Error) => setError(e.message));
   }, []);
-  useEffect(load, [load]);
+  useEffect(() => { void load(); }, [load]);
 
-  const drag = useRef<Drag | null>(null);
+  // Department order: drag the grip, or use the arrow keys on it. Saved at once.
+  const drag = useRef<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
-
-  async function saveOrder(body: { departments: string[] } | { cameras: string[] }) {
+  async function saveDeps(list: Dept[]) {
     try {
-      await api("/org/order", { method: "PUT", body: JSON.stringify(body) });
+      await api("/org/order", { method: "PUT", body: JSON.stringify({ departments: list.map((d) => d.id) }) });
       structureChanged();
     } catch (e) {
       setError((e as Error).message);
-      load();
-    }
-  }
-  const saveDeps = (list: Dept[]) => saveOrder({ departments: list.map((d) => d.id) });
-  const saveCams = (list: Cam[], dept: string) => saveOrder({ cameras: list.filter((c) => c.department_id === dept).map((c) => c.id) });
-
-  function start(e: DragEvent<HTMLElement>, d: Drag) {
-    drag.current = d;
-    setDragId(d.id);
-    e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("text/plain", d.id);
-    const row = (e.currentTarget as HTMLElement).closest(d.kind === "d" ? ".dept" : "tr");
-    if (row) e.dataTransfer.setDragImage(row, 24, 24);
-  }
-  function over(e: DragEvent<HTMLElement>, kind: "d" | "c", id: string, dept?: string) {
-    const d = drag.current;
-    if (!d || d.kind !== kind || (kind === "c" && d.dept !== dept)) return;
-    e.preventDefault();
-    if (d.id === id) return;
-    if (kind === "d") setDeps((l) => (l ? move(l, d.id, id) : l));
-    else setCams((l) => move(l, d.id, id));
-  }
-  function end() {
-    const d = drag.current;
-    drag.current = null;
-    setDragId(null);
-    if (!d) return;
-    if (d.kind === "d") { if (deps) saveDeps(deps); } else saveCams(cams, d.dept!);
-  }
-  function step(kind: "d" | "c", id: string, by: number, dept?: string) {
-    if (kind === "d" && deps) { const l = move(deps, id, by); setDeps(l); saveDeps(l); return; }
-    const inDept = cams.filter((c) => c.department_id === dept);
-    const i = inDept.findIndex((c) => c.id === id);
-    const other = inDept[i + by];
-    if (!other) return;
-    const l = move(cams, id, other.id);
-    setCams(l);
-    saveCams(l, dept!);
-  }
-
-  async function del(path: string) {
-    setError(null);
-    try {
-      await api(path, { method: "DELETE" });
-      setConfirm(null);
-      load();
-    } catch (e) {
-      setError((e as Error).message);
+      void load();
     }
   }
 
@@ -122,9 +74,9 @@ export default function Configuration() {
       <div className="page-head">
         <div>
           <h1>Configuration</h1>
-          <p>Create departments, then add the cameras installed in each department.</p>
+          <p>Create departments, then add the cameras installed in each department. Drag ⋮⋮ to change the order shown in the menu.</p>
         </div>
-        <button className="btn btn--primary" onClick={() => setDeptForm("new")}>Add department</button>
+        <button className="btn btn--primary" onClick={() => setAdding(true)}>Add department</button>
       </div>
       {error && <div className="notice notice--error" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
 
@@ -135,80 +87,232 @@ export default function Configuration() {
         </div>
       )}
 
-      {deps?.map((d) => {
-        const list = cams.filter((c) => c.department_id === d.id);
-        return (
-          <section key={d.id} className={`dept ${dragId === d.id ? "is-dragging" : ""}`} aria-labelledby={`dept-${d.id}`}
-            onDragOver={(e) => over(e, "d", d.id)} onDrop={(e) => e.preventDefault()}>
-            <div className="dept__head">
-              <Grip label={`Move department ${d.name}`} onDragStart={(e) => start(e, { kind: "d", id: d.id })} onDragEnd={end}
-                onKey={(by) => step("d", d.id, by)} />
-              <h2 id={`dept-${d.id}`}>{d.name}</h2>
-              <span className="dept__count">{list.length} {list.length === 1 ? "camera" : "cameras"}</span>
-              {confirm === `d:${d.id}` ? (
-                <div className="row-actions">
-                  <span className="muted" style={{ alignSelf: "center" }}>Delete this department{list.length ? ` and its ${list.length} cameras` : ""}?</span>
-                  <button className="icon-btn icon-btn--danger" onClick={() => del(`/org/departments/${d.id}`)}>Delete</button>
-                  <button className="icon-btn" onClick={() => setConfirm(null)}>Cancel</button>
-                </div>
-              ) : (
-                <div className="row-actions">
-                  <button className="icon-btn" onClick={() => setCamForm({ dept: d, cam: null })}>Add camera</button>
-                  <button className="icon-btn" onClick={() => setDeptForm(d)}>Rename</button>
-                  <button className="icon-btn icon-btn--danger" onClick={() => setConfirm(`d:${d.id}`)}>Delete</button>
-                </div>
-              )}
-            </div>
-            {list.length === 0 ? (
-              <div className="empty" style={{ padding: 20 }}>No cameras in this department yet.</div>
-            ) : (
-              <div style={{ overflowX: "auto" }}>
-                <table className="data-table">
-                  <thead><tr><th className="grip-cell"><span className="sr-only">Order</span></th><th>Camera</th><th>MAC address</th><th>Stream URL / Source</th><th>Added on</th><th><span className="sr-only">Actions</span></th></tr></thead>
-                  <tbody>
-                    {list.map((c) => { const at = addedOn(c.created_at); return (
-                      <tr key={c.id} className={dragId === c.id ? "is-dragging" : ""}
-                        onDragOver={(e) => over(e, "c", c.id, d.id)} onDrop={(e) => e.preventDefault()}>
-                        <td className="grip-cell">
-                          <Grip label={`Move ${c.name}`} onDragStart={(e) => start(e, { kind: "c", id: c.id, dept: d.id })} onDragEnd={end}
-                            onKey={(by) => step("c", c.id, by, d.id)} />
-                        </td>
-                        <td className="cam-name"><b>{c.name}</b>{c.location && <span className="muted"> ({c.location})</span>}</td>
-                        <td className="mono">{c.mac_address ?? "—"}</td>
-                        <td className="mono muted" style={{ maxWidth: 280, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.stream_url ?? "—"}</td>
-                        <td className="added-on"><span>{at.date}</span><span className="muted">{at.time}</span></td>
-                        <td>
-                          {confirm === `c:${c.id}` ? (
-                            <div className="row-actions">
-                              <button className="icon-btn icon-btn--danger" onClick={() => del(`/org/cameras/${c.id}`)}>Delete {c.name}</button>
-                              <button className="icon-btn" onClick={() => setConfirm(null)}>Cancel</button>
-                            </div>
-                          ) : (
-                            <div className="row-actions">
-                              <button className="icon-btn" onClick={() => setTesting(c)}>Test</button>
-                              <button className="icon-btn" onClick={() => setCamForm({ dept: d, cam: c })}>Edit</button>
-                              <button className="icon-btn icon-btn--danger" onClick={() => setConfirm(`c:${c.id}`)}>Delete</button>
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    ); })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        );
-      })}
+      {deps?.map((d) => (
+        <DeptCard key={d.id} dept={d} cams={cams.filter((c) => c.department_id === d.id)}
+          editing={editing === d.id} dragging={dragId === d.id}
+          onEdit={() => setEditing(d.id)} onDone={async () => { setEditing(null); await load(); }} onTest={setTesting}
+          grip={
+            <Grip label={`Move department ${d.name}`}
+              onDragStart={(e) => { drag.current = d.id; setDragId(d.id); startDrag(e, ".dept"); }}
+              onDragEnd={() => { drag.current = null; setDragId(null); saveDeps(deps); }}
+              onKey={(by) => { const l = move(deps, d.id, by); setDeps(l); saveDeps(l); }} />
+          }
+          onDragOver={(e) => {
+            if (!drag.current || editing) return;
+            e.preventDefault();
+            if (drag.current !== d.id) setDeps((l) => (l ? move(l, drag.current!, d.id) : l));
+          }} />
+      ))}
 
-      {deptForm && <DeptForm dept={deptForm === "new" ? null : deptForm} onClose={() => setDeptForm(null)} onSaved={() => { setDeptForm(null); load(); }} />}
-      {camForm && (
-        <CamForm dept={camForm.dept} cam={camForm.cam} suggested={`Cam ${cams.length + 1}`}
-          onClose={() => setCamForm(null)} onSaved={() => { setCamForm(null); load(); }} />
-      )}
+      {adding && <DeptForm dept={null} onClose={() => setAdding(false)}
+        onSaved={async (id) => { setAdding(false); await load(); if (id) setEditing(id); }} />}
       {testing && <CameraTest cam={testing} onClose={() => setTesting(null)} />}
     </>
   );
+}
+
+function startDrag(e: DragEvent<HTMLElement>, rowSel: string) {
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", "");
+  const row = (e.currentTarget as HTMLElement).closest(rowSel);
+  if (row) e.dataTransfer.setDragImage(row, 24, 24);
+}
+
+interface Draft { key: string; id?: string; name: string; location: string; mac_address: string; stream_url: string; created_at?: string; remove?: boolean }
+const toDraft = (c: Cam): Draft => ({ key: c.id, id: c.id, name: c.name, location: c.location ?? "", mac_address: c.mac_address ?? "",
+  stream_url: c.stream_url ?? "", created_at: c.created_at });
+
+function IconTrash() {
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>;
+}
+function IconPlay() {
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" /></svg>;
+}
+
+/** One department. View mode shows information only; Edit mode makes every field editable, saved with one Save. */
+function DeptCard({ dept, cams, editing, dragging, grip, onEdit, onDone, onTest, onDragOver }: {
+  dept: Dept; cams: Cam[]; editing: boolean; dragging: boolean; grip: React.ReactNode;
+  onEdit: () => void; onDone: () => Promise<void>; onTest: (c: Cam) => void; onDragOver: (e: DragEvent<HTMLElement>) => void;
+}) {
+  const [name, setName] = useState(dept.name);
+  const [rows, setRows] = useState<Draft[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const drag = useRef<string | null>(null);
+  const [dragKey, setDragKey] = useState<string | null>(null);
+  const newCount = useRef(0);
+
+  useEffect(() => {
+    if (!editing) return;
+    setName(dept.name); setRows(cams.map(toDraft)); setError(null); setConfirmDelete(false);
+  }, [editing]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const patch = (key: string, p: Partial<Draft>) => setRows((l) => l.map((r) => (r.key === key ? { ...r, ...p } : r)));
+  function addRow() {
+    const taken = new Set(rows.map((r) => r.name.toLowerCase()));
+    let n = rows.length + 1;
+    while (taken.has(`cam ${n}`)) n++;
+    setRows((l) => [...l, { key: `new-${++newCount.current}`, name: `Cam ${n}`, location: "", mac_address: "", stream_url: "" }]);
+  }
+
+  async function save() {
+    setError(null);
+    const keep = rows.filter((r) => !r.remove);
+    const bad = keep.find((r) => !r.name.trim());
+    if (!name.trim()) return setError("Enter a department name.");
+    if (bad) return setError("Every camera needs a name, for example Cam 1.");
+    setBusy(true);
+    try {
+      if (name.trim() !== dept.name) await api(`/org/departments/${dept.id}`, { method: "PUT", body: JSON.stringify({ name }) });
+      for (const r of rows.filter((x) => x.remove && x.id)) await api(`/org/cameras/${r.id}`, { method: "DELETE" });
+      const ids: string[] = [];
+      for (const r of keep) {
+        const body = JSON.stringify({ name: r.name, location: r.location, mac_address: r.mac_address, stream_url: r.stream_url });
+        if (r.id) {
+          const old = cams.find((c) => c.id === r.id)!;
+          const same = old.name === r.name && (old.location ?? "") === r.location && (old.mac_address ?? "") === r.mac_address && (old.stream_url ?? "") === r.stream_url;
+          if (!same) await api(`/org/cameras/${r.id}`, { method: "PUT", body });
+          ids.push(r.id);
+        } else {
+          const res = await api<{ camera: { id: string } }>(`/org/departments/${dept.id}/cameras`, { method: "POST", body });
+          patch(r.key, { id: res.camera.id });
+          ids.push(res.camera.id);
+        }
+      }
+      if (ids.length) await api("/org/order", { method: "PUT", body: JSON.stringify({ cameras: ids }) });
+      await onDone();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteDept() {
+    setBusy(true);
+    try {
+      await api(`/org/departments/${dept.id}`, { method: "DELETE" });
+      await onDone();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  }
+
+  const removing = rows.filter((r) => r.remove && r.id).length;
+
+  return (
+    <section className={`dept ${editing ? "is-editing" : ""} ${dragging ? "is-dragging" : ""}`} aria-labelledby={`dept-${dept.id}`} onDragOver={onDragOver}
+      onDrop={(e) => e.preventDefault()}>
+      <div className="dept__head">
+        {!editing && grip}
+        {editing ? (
+          <input id={`dept-${dept.id}`} className="cell-input cell-input--title" value={name} onChange={(e) => setName(e.target.value)}
+            aria-label="Department name" maxLength={80} />
+        ) : (
+          <h2 id={`dept-${dept.id}`}>{dept.name}</h2>
+        )}
+        {!editing && <span className="dept__count">{cams.length} {cams.length === 1 ? "camera" : "cameras"}</span>}
+        {!editing ? (
+          <div className="row-actions"><button className="icon-btn" onClick={onEdit}>Edit</button></div>
+        ) : confirmDelete ? (
+          <div className="row-actions">
+            <span className="muted" style={{ alignSelf: "center" }}>Delete {dept.name}{cams.length ? ` and its ${cams.length} ${cams.length === 1 ? "camera" : "cameras"}` : ""}?</span>
+            <button className="icon-btn icon-btn--danger" disabled={busy} onClick={deleteDept}>Delete</button>
+            <button className="icon-btn" onClick={() => setConfirmDelete(false)}>Keep</button>
+          </div>
+        ) : (
+          <div className="row-actions">
+            <button className="icon-btn icon-btn--danger" onClick={() => setConfirmDelete(true)}>Delete department</button>
+            <button className="icon-btn" disabled={busy} onClick={() => void onDone()}>Cancel</button>
+            <button className="btn btn--primary btn--sm" disabled={busy} onClick={save}>
+              {busy ? "Saving…" : removing ? `Save (delete ${removing})` : "Save"}
+            </button>
+          </div>
+        )}
+      </div>
+      {error && <div className="notice notice--error" role="alert" style={{ margin: "12px 16px 0" }}>{error}</div>}
+
+      {!editing && cams.length === 0 ? (
+        <div className="empty" style={{ padding: 20 }}>No cameras in this department yet. Select Edit to add cameras.</div>
+      ) : (
+        <div style={{ overflowX: "auto" }}>
+          <table className={`data-table ${editing ? "data-table--edit" : ""}`}>
+            <thead>
+              <tr>
+                {editing && <th className="grip-cell"><span className="sr-only">Order</span></th>}
+                <th>Camera</th>{editing && <th>Location</th>}<th>MAC address</th><th>Stream URL / Source</th><th>Added on</th>
+                <th className="tool-cell"><span className="sr-only">{editing ? "Remove" : "Test"}</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {!editing && cams.map((c) => {
+                const at = addedOn(c.created_at);
+                return (
+                  <tr key={c.id}>
+                    <td className="cam-name"><b>{c.name}</b>{c.location && <span className="muted"> ({c.location})</span>}</td>
+                    <td className="mono">{c.mac_address ?? "—"}</td>
+                    <td className="mono muted url-cell">{c.stream_url ?? "—"}</td>
+                    <td className="added-on"><span>{at.date}</span><span className="muted">{at.time}</span></td>
+                    <td className="tool-cell">
+                      <button className="round-btn" onClick={() => onTest(c)} aria-label={`Test ${c.name}`} title="Test camera"><IconPlay /></button>
+                    </td>
+                  </tr>
+                );
+              })}
+              {editing && rows.map((r) => {
+                const at = r.created_at ? addedOn(r.created_at) : null;
+                return (
+                  <tr key={r.key} className={`${r.remove ? "is-removed" : ""} ${dragKey === r.key ? "is-dragging" : ""}`}
+                    onDragOver={(e) => {
+                      if (!drag.current) return;
+                      e.preventDefault();
+                      if (drag.current !== r.key) setRows((l) => moveKey(l, drag.current!, r.key));
+                    }} onDrop={(e) => e.preventDefault()}>
+                    <td className="grip-cell">
+                      <Grip label={`Move ${r.name}`}
+                        onDragStart={(e) => { e.stopPropagation(); drag.current = r.key; setDragKey(r.key); startDrag(e, "tr"); }}
+                        onDragEnd={() => { drag.current = null; setDragKey(null); }}
+                        onKey={(by) => setRows((l) => { const i = l.findIndex((x) => x.key === r.key); const o = l[i + by]; return o ? moveKey(l, r.key, o.key) : l; })} />
+                    </td>
+                    <td><input className="cell-input" value={r.name} disabled={r.remove} onChange={(e) => patch(r.key, { name: e.target.value })} aria-label="Camera name" maxLength={60} /></td>
+                    <td><input className="cell-input" value={r.location} disabled={r.remove} onChange={(e) => patch(r.key, { location: e.target.value })} aria-label="Location" placeholder="Gate 3" maxLength={80} /></td>
+                    <td><input className="cell-input mono" value={r.mac_address} disabled={r.remove} onChange={(e) => patch(r.key, { mac_address: e.target.value })} aria-label="MAC address" placeholder="00:1A:2B:3C:4D:5E" maxLength={17} /></td>
+                    <td><input className="cell-input mono" value={r.stream_url} disabled={r.remove} onChange={(e) => patch(r.key, { stream_url: e.target.value })} aria-label="Stream URL" placeholder="rtsp://192.168.1.20:554/stream1" maxLength={500} /></td>
+                    <td className="added-on">{at ? <><span>{at.date}</span><span className="muted">{at.time}</span></> : <span className="pill pill--new">New</span>}</td>
+                    <td className="tool-cell">
+                      {r.remove ? (
+                        <button className="icon-btn" onClick={() => patch(r.key, { remove: false })}>Undo</button>
+                      ) : (
+                        <button className="round-btn round-btn--danger" aria-label={`Remove ${r.name}`} title="Remove camera"
+                          onClick={() => (r.id ? patch(r.key, { remove: true }) : setRows((l) => l.filter((x) => x.key !== r.key)))}><IconTrash /></button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+              {editing && (
+                <tr className="add-row">
+                  <td colSpan={7}><button className="add-row__btn" onClick={addRow}>+ Add camera</button></td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+const moveKey = (list: Draft[], from: string, to: string) => reorder(list, from, to);
+function reorder(list: Draft[], from: string, to: string): Draft[] {
+  const a = list.findIndex((x) => x.key === from), b = list.findIndex((x) => x.key === to);
+  if (a < 0 || b < 0 || a === b) return list;
+  const next = list.slice();
+  const [it] = next.splice(a, 1);
+  next.splice(b, 0, it);
+  return next;
 }
 
 function useSubmit(run: (body: Record<string, FormDataEntryValue>) => Promise<unknown>, done: () => void) {
@@ -229,10 +333,14 @@ function useSubmit(run: (body: Record<string, FormDataEntryValue>) => Promise<un
   return { error, busy, submit };
 }
 
-function DeptForm({ dept, onClose, onSaved }: { dept: Dept | null; onClose: () => void; onSaved: () => void }) {
+function DeptForm({ dept, onClose, onSaved }: { dept: Dept | null; onClose: () => void; onSaved: (id?: string) => void }) {
+  const created = useRef<string | undefined>(undefined);
   const { error, busy, submit } = useSubmit(
-    (body) => api(dept ? `/org/departments/${dept.id}` : "/org/departments", { method: dept ? "PUT" : "POST", body: JSON.stringify(body) }),
-    onSaved,
+    async (body) => {
+      const r = await api<{ department?: { id: string } }>(dept ? `/org/departments/${dept.id}` : "/org/departments", { method: dept ? "PUT" : "POST", body: JSON.stringify(body) });
+      created.current = r.department?.id;
+    },
+    () => onSaved(created.current),
   );
   return (
     <Modal title={dept ? "Rename department" : "Add department"} onClose={onClose}>
@@ -245,45 +353,6 @@ function DeptForm({ dept, onClose, onSaved }: { dept: Dept | null; onClose: () =
         <div className="form-actions">
           <button type="button" className="btn btn--ghost" onClick={onClose}>Cancel</button>
           <button className="btn btn--primary" disabled={busy}>{busy ? "Saving…" : dept ? "Save" : "Add department"}</button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-
-function CamForm({ dept, cam, suggested, onClose, onSaved }: { dept: Dept; cam: Cam | null; suggested: string; onClose: () => void; onSaved: () => void }) {
-  const { error, busy, submit } = useSubmit(
-    (body) => api(cam ? `/org/cameras/${cam.id}` : `/org/departments/${dept.id}/cameras`, { method: cam ? "PUT" : "POST", body: JSON.stringify(body) }),
-    onSaved,
-  );
-  return (
-    <Modal title={cam ? `Edit ${cam.name}` : `Add camera to ${dept.name}`} onClose={onClose} wide>
-      {error && <div className="notice notice--error" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
-      <form onSubmit={submit}>
-        <div className="form-grid">
-          <div className="field">
-            <label htmlFor="c-name">Camera name <span className="req">*</span></label>
-            <input id="c-name" name="name" required defaultValue={cam?.name ?? suggested} />
-          </div>
-          <div className="field">
-            <label htmlFor="c-loc">Location</label>
-            <input id="c-loc" name="location" defaultValue={cam?.location ?? ""} placeholder="Kitchen" />
-          </div>
-          <div className="field">
-            <label htmlFor="c-mac">MAC address</label>
-            <input id="c-mac" name="mac_address" className="mono" defaultValue={cam?.mac_address ?? ""} placeholder="00:1A:2B:3C:4D:5E"
-              pattern="([0-9A-Fa-f]{2}[:\-]){5}[0-9A-Fa-f]{2}" title="Six pairs of 0-9 or A-F, separated by colons" />
-          </div>
-          <div className="field">
-            <label htmlFor="c-url">Stream URL</label>
-            <input id="c-url" name="stream_url" className="mono" defaultValue={cam?.stream_url ?? ""} placeholder="rtsp://192.168.1.20:554/stream1"
-              aria-describedby="c-url-hint" />
-            <small id="c-url-hint" className="field__hint">Optional. Used by the Test button.</small>
-          </div>
-        </div>
-        <div className="form-actions">
-          <button type="button" className="btn btn--ghost" onClick={onClose}>Cancel</button>
-          <button className="btn btn--primary" disabled={busy}>{busy ? "Saving…" : cam ? "Save changes" : "Add camera"}</button>
         </div>
       </form>
     </Modal>
