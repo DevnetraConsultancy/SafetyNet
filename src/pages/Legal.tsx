@@ -4,7 +4,7 @@ import { SiteFooter } from "../components/SiteFooter";
 
 const OPERATOR = "Devnetra Consultancy";
 const CONTACT = "devnetraconsultancy@gmail.com";
-const UPDATED = "21 December 2026";
+const UPDATED = "21 December 2026 (model training section added)";
 
 function LegalPage({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -53,9 +53,19 @@ export function Privacy() {
         <li>To provide sign-in, user management and PPE compliance monitoring to your organisation.</li>
         <li>To send account emails: invitations to set a password and password-reset links.</li>
         <li>To keep the service secure, including preventing unauthorised access.</li>
-        <li>With the organisation's permission, to improve PPE detection accuracy using violation snapshots.</li>
+        <li>To train and improve the SafetyNet PPE detection model using violation snapshots (see below).</li>
       </ul>
       <p>We do not sell personal information and we do not use it for advertising.</p>
+
+      <h2>Use of snapshots to improve the AI model</h2>
+      <p>
+        Violation snapshots recorded by any organisation may be reviewed by {OPERATOR} and used to train and improve the
+        SafetyNet PPE detection model, which is shared by all customers. Snapshots used for training are labelled only with
+        PPE information (for example helmet or no helmet); names, employee details and Aadhaar digits are never added to
+        training data. Training copies are kept by {OPERATOR} for as long as the model is in use. An organisation that does
+        not want its snapshots used for training can ask us in writing at <a href={`mailto:${CONTACT}`}>{CONTACT}</a>, and we
+        will stop using its new snapshots.
+      </p>
 
       <h2>Google user data</h2>
       <p>
@@ -136,8 +146,14 @@ export function Terms() {
 
       <h2>Data</h2>
       <p>
-        Your organisation owns the data it puts into SafetyNet. We process it only to provide the service, as described in the{" "}
+        Your organisation owns the data it puts into SafetyNet. We process it to provide the service, as described in the{" "}
         <Link to="/privacy">Privacy Policy</Link>.
+      </p>
+      <p>
+        <b>Model training.</b> By using SafetyNet, your organisation permits {OPERATOR} to copy violation snapshots and use
+        them to train and improve the SafetyNet detection model. Training data carries PPE labels only, not personal details.
+        Your organisation must inform its workers that camera snapshots may be used this way. To opt out of future use,
+        write to <a href={`mailto:${CONTACT}`}>{CONTACT}</a>.
       </p>
 
       <h2>Availability and changes</h2>

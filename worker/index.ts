@@ -126,6 +126,12 @@ async function requireMaster(c: Context<AppEnv>, next: Next) {
   await next();
 }
 
+/** users.id for created_by columns; the Master Administrator has no users row, so NULL. */
+function dbUserId(c: Context<AppEnv>): string | null {
+  const id = c.get("user").id;
+  return id === MASTER_ID ? null : id;
+}
+
 function origin(c: Context<AppEnv>) {
   return new URL(c.req.url).origin;
 }
@@ -458,7 +464,7 @@ app.post("/models", requireUser, requireMaster, async (c) => {
   await c.env.DB.prepare(
     "INSERT INTO models (id, name, config, map50_95, map50, size_bytes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
   ).bind(id, name, JSON.stringify(cfg), typeof m.map50_95 === "number" ? m.map50_95 : null,
-    typeof m.map50 === "number" ? m.map50 : null, Number(body.size) || null, c.get("user").id).run();
+    typeof m.map50 === "number" ? m.map50 : null, Number(body.size) || null, dbUserId(c)).run();
   return c.json({ id, uploadId: upload.uploadId, partSize: 8 * 1024 * 1024 }, 201);
 });
 
@@ -545,7 +551,7 @@ app.post("/lab/images", requireUser, requireMaster, async (c) => {
   const key = `lab/${id}.${ext}`;
   await c.env.BUCKET.put(key, f.stream(), { httpMetadata: { contentType: f.type } });
   await c.env.DB.prepare("INSERT INTO lab_images (id, image_key, width, height, source, created_by) VALUES (?, ?, ?, ?, 'upload', ?)")
-    .bind(id, key, Math.round(width), Math.round(height), c.get("user").id).run();
+    .bind(id, key, Math.round(width), Math.round(height), dbUserId(c)).run();
   const row = await c.env.DB.prepare("SELECT * FROM lab_images WHERE id = ?").bind(id).first<LabRow>();
   return c.json({ image: labOut(row!) }, 201);
 });
@@ -809,6 +815,70 @@ app.post("/master/orgs", requireUser, requireMaster, async (c) => {
       .bind(userId, orgId, email, name, await hashPassword(String(b.admin_password))),
   ]);
   return c.json({ org: { id: orgId, name: orgName } }, 201);
+});
+
+// ---------- Master Administrator: training data from every organisation ----------
+
+/** Violation snapshots from all organisations, newest first, for building the next training set. */
+app.get("/master/training", requireUser, requireMaster, async (c) => {
+  const limit = Math.min(Math.max(Number(c.req.query("limit")) || 24, 1), 100);
+  const offset = Math.max(Number(c.req.query("offset")) || 0, 0);
+  const where = ["e.image_key IS NOT NULL"];
+  const args: unknown[] = [];
+  const org = c.req.query("org");
+  if (org) { where.push("e.org_id = ?"); args.push(org); }
+  if (c.req.query("pending") === "1") where.push("e.sent_to_training = 0");
+  const w = where.join(" AND ");
+  const [{ results }, total, orgs] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT e.id, e.missing_ppe, e.people_total, e.people_red, e.sent_to_training, e.created_at,
+              o.name AS org_name, k.name AS camera_name, k.location AS camera_location, d.name AS department_name
+       FROM events e LEFT JOIN organizations o ON o.id = e.org_id
+       LEFT JOIN cameras k ON k.id = e.camera_id LEFT JOIN departments d ON d.id = e.department_id
+       WHERE ${w} ORDER BY e.created_at DESC LIMIT ? OFFSET ?`,
+    ).bind(...args, limit, offset).all(),
+    c.env.DB.prepare(`SELECT COUNT(*) AS n FROM events e WHERE ${w}`).bind(...args).first<{ n: number }>(),
+    c.env.DB.prepare("SELECT id, name FROM organizations ORDER BY name COLLATE NOCASE").all(),
+  ]);
+  return c.json({
+    total: total?.n ?? 0,
+    orgs: orgs.results,
+    items: results.map((r: Record<string, unknown>) => ({
+      ...r, missing_ppe: JSON.parse(String(r.missing_ppe)), image_url: `/api/master/training/${r.id}/image`,
+    })),
+  });
+});
+
+app.get("/master/training/:id/image", requireUser, requireMaster, async (c) => {
+  const r = await c.env.DB.prepare("SELECT image_key FROM events WHERE id = ?").bind(c.req.param("id")).first<{ image_key: string | null }>();
+  const obj = r?.image_key ? await c.env.BUCKET.get(r.image_key) : null;
+  if (!obj) return c.json({ error: "Not found." }, 404);
+  return new Response(obj.body, { headers: { "content-type": "image/jpeg", "cache-control": "private, max-age=3600" } });
+});
+
+/** Copy chosen snapshots into the Training Lab (for labelling and export to Colab). */
+app.post("/master/training/to-lab", requireUser, requireMaster, async (c) => {
+  const { items } = await c.req.json<{ items?: { id: string; width: number; height: number }[] }>();
+  if (!Array.isArray(items) || !items.length || items.length > 100) return c.json({ error: "Choose 1 to 100 snapshots." }, 400);
+  let added = 0;
+  for (const it of items) {
+    if (!(it.width > 0 && it.height > 0)) continue;
+    const ev = await c.env.DB.prepare("SELECT image_key, sent_to_training FROM events WHERE id = ?").bind(it.id)
+      .first<{ image_key: string | null; sent_to_training: number }>();
+    if (!ev?.image_key || ev.sent_to_training) continue;
+    const obj = await c.env.BUCKET.get(ev.image_key);
+    if (!obj) continue;
+    const labId = crypto.randomUUID();
+    const key = `lab/${labId}.jpg`;
+    await c.env.BUCKET.put(key, obj.body, { httpMetadata: { contentType: "image/jpeg" } });
+    await c.env.DB.batch([
+      c.env.DB.prepare("INSERT INTO lab_images (id, image_key, width, height, source, event_id, created_by) VALUES (?, ?, ?, ?, 'event', ?, NULL)")
+        .bind(labId, key, Math.round(it.width), Math.round(it.height), it.id),
+      c.env.DB.prepare("UPDATE events SET sent_to_training = 1 WHERE id = ?").bind(it.id),
+    ]);
+    added++;
+  }
+  return c.json({ added });
 });
 
 app.get("/master/gmail/start", requireUser, requireMaster, async (c) => {

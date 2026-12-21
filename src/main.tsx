@@ -19,6 +19,7 @@ const Users = lazy(() => import("./pages/Users"));
 const Lab = lazy(() => import("./pages/Lab"));
 const Configuration = lazy(() => import("./pages/Configuration"));
 const Organisations = lazy(() => import("./pages/Organisations"));
+const TrainingData = lazy(() => import("./pages/TrainingData"));
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -38,6 +39,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="configuration" element={<AdminOnly><Configuration /></AdminOnly>} />
               <Route path="organisations" element={<MasterOnly><Organisations /></MasterOnly>} />
               <Route path="lab" element={<MasterOnly><Lab /></MasterOnly>} />
+              <Route path="training-data" element={<MasterOnly><TrainingData /></MasterOnly>} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

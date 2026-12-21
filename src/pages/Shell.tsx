@@ -1,6 +1,6 @@
 import { NavLink, Navigate, Outlet, useNavigate } from "react-router-dom";
 import { Brand } from "../components/Brand";
-import { IconBuilding, IconLab, IconLogout, IconSettings, IconUsers } from "../components/Icons";
+import { IconBuilding, IconImage, IconLab, IconLogout, IconSettings, IconUsers } from "../components/Icons";
 import { useAuth } from "../lib/auth";
 import { NavTree } from "../components/NavTree";
 import { useStructure } from "../lib/structure";
@@ -22,6 +22,7 @@ export default function Shell() {
         {isMaster ? (
           <>
             <NavLink to="/app/organisations" className="nav-link"><IconBuilding /><span>Organisations</span></NavLink>
+            <NavLink to="/app/training-data" className="nav-link"><IconImage /><span>Training data</span></NavLink>
             <NavLink to="/app/lab" className="nav-link"><IconLab /><span>Training Lab</span></NavLink>
           </>
         ) : (
