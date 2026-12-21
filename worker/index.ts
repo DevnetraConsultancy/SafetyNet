@@ -288,13 +288,18 @@ app.post("/events", requireUser, async (c) => {
   if (!c.get("user").org_id) return c.json({ error: "Violations are recorded by organisation accounts." }, 403);
   const form = await c.req.formData();
   const meta = JSON.parse(String(form.get("meta") ?? "{}")) as {
-    source?: string; required?: string[]; missing?: string[]; peopleTotal?: number; peopleRed?: number; detections?: unknown;
+    source?: string; required?: string[]; missing?: string[]; peopleTotal?: number; peopleRed?: number; detections?: unknown; cameraId?: string;
   };
   if (!meta.source || !SOURCES.includes(meta.source)) return c.json({ error: "Unknown source." }, 400);
   const required = (meta.required ?? []).filter((p) => PPE_IDS.includes(p));
   const missing = (meta.missing ?? []).filter((p) => PPE_IDS.includes(p));
   const id = crypto.randomUUID();
   let imageKey: string | null = null;
+  // Link the violation to the camera (and its department) chosen in the menu, if it belongs to this organisation.
+  const cam = meta.cameraId
+    ? await c.env.DB.prepare("SELECT id, department_id FROM cameras WHERE id = ? AND org_id = ?").bind(String(meta.cameraId), c.get("user").org_id)
+      .first<{ id: string; department_id: string }>()
+    : null;
 
   const shot = form.get("screenshot");
   if (shot && typeof shot !== "string") {
@@ -305,10 +310,10 @@ app.post("/events", requireUser, async (c) => {
   }
 
   await c.env.DB.prepare(
-    `INSERT INTO events (id, user_id, org_id, source, required_ppe, missing_ppe, people_total, people_red, detections, image_key)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO events (id, user_id, org_id, camera_id, department_id, source, required_ppe, missing_ppe, people_total, people_red, detections, image_key)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).bind(
-    id, c.get("user").id, c.get("user").org_id, meta.source, JSON.stringify(required), JSON.stringify(missing),
+    id, c.get("user").id, c.get("user").org_id, cam?.id ?? null, cam?.department_id ?? null, meta.source, JSON.stringify(required), JSON.stringify(missing),
     Math.max(0, Number(meta.peopleTotal) || 0), Math.max(0, Number(meta.peopleRed) || 0),
     JSON.stringify(meta.detections ?? []).slice(0, 50_000), imageKey,
   ).run();
@@ -323,10 +328,14 @@ app.get("/events", requireUser, async (c) => {
   const sc = eventScope(user, "e.");
   const where: string[] = [sc.sql];
   const args: unknown[] = [...sc.args];
+  const dept = c.req.query("department");
+  if (dept) { where.push("e.department_id = ?"); args.push(dept); }
   if (before) { where.push("e.created_at < ?"); args.push(before); }
   const sql = `SELECT e.id, e.source, e.required_ppe, e.missing_ppe, e.people_total, e.people_red, e.image_key,
-                      e.reviewed, e.sent_to_training, e.created_at, u.name AS user_name, u.email AS user_email
+                      e.reviewed, e.sent_to_training, e.created_at, u.name AS user_name, u.email AS user_email,
+                      k.name AS camera_name, k.location AS camera_location, d.name AS department_name
                FROM events e JOIN users u ON u.id = e.user_id
+               LEFT JOIN cameras k ON k.id = e.camera_id LEFT JOIN departments d ON d.id = e.department_id
                ${where.length ? "WHERE " + where.join(" AND ") : ""}
                ORDER BY e.created_at DESC LIMIT ?`;
   const { results } = await c.env.DB.prepare(sql).bind(...args, limit).all();
@@ -343,8 +352,9 @@ app.get("/events", requireUser, async (c) => {
 app.get("/events/stats", requireUser, async (c) => {
   const user = c.get("user");
   const sc = eventScope(user, "");
-  const scope = `WHERE ${sc.sql}`;
-  const args = sc.args;
+  const dept = c.req.query("department");
+  const scope = `WHERE ${sc.sql}${dept ? " AND department_id = ?" : ""}`;
+  const args = dept ? [...sc.args, dept] : sc.args;
   const total = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM events ${scope}`).bind(...args).first<{ n: number }>();
   const today = await c.env.DB.prepare(
     `SELECT COUNT(*) AS n FROM events ${scope ? scope + " AND" : "WHERE"} created_at >= date('now')`,
@@ -679,6 +689,15 @@ app.get("/org/config", requireUser, requireAdmin, async (c) => {
   const cams = await c.env.DB.prepare(
     "SELECT id, department_id, name, location, mac_address, stream_url, created_at FROM cameras WHERE org_id = ? ORDER BY created_at",
   ).bind(org).all();
+  return c.json({ departments: deps.results, cameras: cams.results });
+});
+
+/** Departments and cameras for the menu tree (every member of the organisation). */
+app.get("/org/structure", requireUser, async (c) => {
+  const org = c.get("user").org_id;
+  if (!org) return c.json({ departments: [], cameras: [] });
+  const deps = await c.env.DB.prepare("SELECT id, name FROM departments WHERE org_id = ? ORDER BY name COLLATE NOCASE").bind(org).all();
+  const cams = await c.env.DB.prepare("SELECT id, department_id, name, location FROM cameras WHERE org_id = ? ORDER BY created_at").bind(org).all();
   return c.json({ departments: deps.results, cameras: cams.results });
 });
 

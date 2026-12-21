@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api } from "../lib/api";
 import { Modal } from "../components/Modal";
+import { structureChanged } from "../lib/structure";
 
 interface Dept { id: string; name: string }
 interface Cam { id: string; department_id: string; name: string; location: string | null; mac_address: string | null; stream_url: string | null }
@@ -17,7 +18,7 @@ export default function Configuration() {
 
   const load = useCallback(() => {
     api<{ departments: Dept[]; cameras: Cam[] }>("/org/config")
-      .then((r) => { setDeps(r.departments); setCams(r.cameras); })
+      .then((r) => { setDeps(r.departments); setCams(r.cameras); structureChanged(); })
       .catch((e: Error) => setError(e.message));
   }, []);
   useEffect(load, [load]);

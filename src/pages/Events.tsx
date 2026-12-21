@@ -3,6 +3,8 @@ import { violationName } from "../../shared/ppe";
 import { PpeSign } from "../components/PpeSign";
 import { api, type EventRow } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { useSearchParams } from "react-router-dom";
+import { cameraLabel, useStructure } from "../lib/structure";
 
 interface Stats { total: number; today: number; byItem: Record<string, number> }
 
@@ -17,12 +19,18 @@ export default function Events() {
   const [events, setEvents] = useState<EventRow[] | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [params] = useSearchParams();
+  const deptId = params.get("department");
+  const structure = useStructure(true);
+  const dept = structure?.departments.find((d) => d.id === deptId) ?? null;
 
   useEffect(() => {
-    Promise.all([api<{ events: EventRow[] }>("/events"), api<Stats>("/events/stats")])
+    const q = deptId ? `?department=${encodeURIComponent(deptId)}` : "";
+    setEvents(null);
+    Promise.all([api<{ events: EventRow[] }>(`/events${q}`), api<Stats>(`/events/stats${q}`)])
       .then(([e, s]) => { setEvents(e.events); setStats(s); })
       .catch((e: Error) => setError(e.message));
-  }, []);
+  }, [deptId]);
 
   async function sendToLab(e: EventRow) {
     if (!e.image_url) return;
@@ -47,6 +55,7 @@ export default function Events() {
       <div className="page-head">
         <div>
           <h1>Violation log</h1>
+          {deptId && <div className="page-context">{dept?.name ?? "Department"}</div>}
           <p>{isAdmin ? "All non-compliance events across the organisation, with snapshot evidence." : "Non-compliance events recorded from your sessions, with snapshot evidence."}</p>
         </div>
       </div>
@@ -74,7 +83,7 @@ export default function Events() {
           <table>
             <thead>
               <tr>
-                <th>Snapshot</th><th>Timestamp</th><th>Missing PPE</th><th>Non-compliant</th><th>Source</th>
+                <th>Snapshot</th><th>Timestamp</th><th>Missing PPE</th><th>Non-compliant</th><th>Camera</th><th>Source</th>
                 {isAdmin && <th>Recorded by</th>}
                 {isAdmin && <th>Training data</th>}
               </tr>
@@ -92,6 +101,10 @@ export default function Events() {
                     </div>
                   </td>
                   <td className="num">{e.people_red} of {e.people_total}</td>
+                  <td>
+                    {e.camera_name ? cameraLabel({ id: "", department_id: "", name: e.camera_name, location: e.camera_location }) : <span className="muted">—</span>}
+                    {!deptId && e.department_name && <div className="muted" style={{ fontSize: 13 }}>{e.department_name}</div>}
+                  </td>
                   <td style={{ textTransform: "capitalize" }}>{e.source}</td>
                   {isAdmin && <td>{e.user_name}</td>}
                   {isAdmin && (

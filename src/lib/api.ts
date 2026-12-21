@@ -35,4 +35,7 @@ export interface EventRow {
   created_at: string;
   user_name: string;
   user_email: string;
+  camera_name: string | null;
+  camera_location: string | null;
+  department_name: string | null;
 }

@@ -1,11 +1,14 @@
 import { NavLink, Navigate, Outlet, useNavigate } from "react-router-dom";
 import { Brand } from "../components/Brand";
-import { IconBuilding, IconLab, IconLog, IconLogout, IconScan, IconSettings, IconUsers } from "../components/Icons";
+import { IconBuilding, IconLab, IconLogout, IconSettings, IconUsers } from "../components/Icons";
 import { useAuth } from "../lib/auth";
+import { NavTree } from "../components/NavTree";
+import { useStructure } from "../lib/structure";
 
 export default function Shell() {
   const { user, loading, logout } = useAuth();
   const nav = useNavigate();
+  const structure = useStructure(!!user?.org_id);
   if (loading) return null;
   if (!user) return <Navigate to="/login" replace />;
   const isAdmin = user.role === "admin";
@@ -24,8 +27,7 @@ export default function Shell() {
         ) : (
           <>
             {user.org_name && <div className="sidebar__org" title={user.org_name}>{user.org_name}</div>}
-            <NavLink end to="/app" className="nav-link"><IconScan /><span>Live monitoring</span></NavLink>
-            <NavLink to="/app/events" className="nav-link"><IconLog /><span>Violation log</span></NavLink>
+            <NavTree structure={structure} />
             {isAdmin && (
               <>
                 <div className="nav-sep">Administration</div>

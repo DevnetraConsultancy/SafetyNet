@@ -6,6 +6,8 @@ import { IconCamera, IconImage, IconVideo } from "../components/Icons";
 import { getEngine, onLoadProgress, type Engine, type Frame, type LoadProgress } from "../lib/detector";
 import { COLORS, drawResults, setIconReadyHandler, workerAt, type Worker } from "../lib/draw";
 import { api } from "../lib/api";
+import { useSearchParams } from "react-router-dom";
+import { cameraLabel, useStructure } from "../lib/structure";
 
 type Source = "camera" | "image" | "video";
 type EngineState = { status: "idle" | "loading" | "ready" | "error"; engine?: Engine; error?: string };
@@ -36,6 +38,13 @@ function helmetColour(frame: Frame, b: Box) {
 }
 
 export default function Detect() {
+  // Camera chosen in the menu tree: violations are logged under this camera and its department.
+  const [params] = useSearchParams();
+  const structure = useStructure(true);
+  const cam = structure?.cameras.find((c) => c.id === params.get("camera")) ?? null;
+  const dept = cam ? structure?.departments.find((d) => d.id === cam.department_id) ?? null : null;
+  const cameraRef = useRef<string | null>(null);
+  cameraRef.current = cam?.id ?? null;
   const [source, setSource] = useState<Source>("camera");
   const [required, setRequired] = useState<PpeId[]>(loadRequired);
   const [eng, setEng] = useState<EngineState>({ status: "idle" });
@@ -110,7 +119,7 @@ export default function Detect() {
     const missing = [...new Set(red.flatMap((r) => r.missing))];
     const fd = new FormData();
     fd.set("meta", JSON.stringify({
-      source: src, required: requiredRef.current, missing,
+      source: src, required: requiredRef.current, missing, cameraId: cameraRef.current,
       peopleTotal: res.length, peopleRed: red.length,
       detections: res.map((r) => ({ ...r.box, status: r.status, missing: r.missing, score: +r.score.toFixed(3) })),
     }));
@@ -306,7 +315,10 @@ export default function Detect() {
       <div className="page-head">
         <div>
           <h1>Live monitoring</h1>
-          <p>Set the required PPE for this work area, then start a camera or upload a photo or video.</p>
+          {cam && <div className="page-context">{dept?.name ?? "Department"} › {cameraLabel(cam)}</div>}
+          <p>{cam
+            ? `Violations found here are logged under ${cameraLabel(cam)}. Set the required PPE, then start this device's camera or upload a photo or video.`
+            : "Set the required PPE for this work area, then start a camera or upload a photo or video."}</p>
         </div>
       </div>
 
