@@ -80,7 +80,7 @@ export function ClockPicker({ label, hour, minute, onChange }: {
             <circle cx={C} cy={C} r={C - 2} className="clock__face" />
             <line x1={C} y1={C} x2={hand.x} y2={hand.y} className="clock__hand" />
             <circle cx={C} cy={C} r={4} className="clock__pin" />
-            <circle cx={hand.x} cy={hand.y} r={17} className="clock__knob" />
+            <circle cx={hand.x} cy={hand.y} r={19} className="clock__knob" />
             {mode === "h"
               ? Array.from({ length: 24 }, (_, h) => {
                 const p = at(h % 12, h >= 12 ? INNER : OUTER);
