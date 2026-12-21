@@ -13,11 +13,9 @@
   ],
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "safetynet-media" }],
   "vars": {
-    // Comma-separated Google emails that become Admin on first login.
-    "ADMIN_EMAILS": "devnetraconsultancy@gmail.com",
-    // Paste the Google OAuth Web Client ID here (Phase 5).
-    "GOOGLE_CLIENT_ID": "802399043223-4akltujq9ooghaidab3rfbg9fesf1dh6.apps.googleusercontent.com",
-    // "true" only for local testing: shows a "Demo sign-in" button. Must be "false" in production.
-    "DEV_LOGIN": "false"
+    // Master Administrator (software owner). Its password is the Cloudflare secret MASTER_PASSWORD (never in this file).
+    "MASTER_EMAIL": "devnetraconsultancy@gmail.com",
+    // Google OAuth Web Client ID. Used only to connect Gmail for sending emails (secret: GMAIL_CLIENT_SECRET).
+    "GOOGLE_CLIENT_ID": "802399043223-4akltujq9ooghaidab3rfbg9fesf1dh6.apps.googleusercontent.com"
   }
 }

@@ -1,4 +1,5 @@
-# Copy this file to .dev.vars for local testing.
+# Copy this file to .dev.vars for local testing. In production these are Cloudflare secrets.
 SESSION_SECRET=change-me-to-a-long-random-string
-DEV_LOGIN=true
-ADMIN_EMAILS=admin@example.com
+MASTER_PASSWORD=change-me-Master123
+# Optional: lets the Master Administrator connect Gmail to send emails.
+GMAIL_CLIENT_SECRET=

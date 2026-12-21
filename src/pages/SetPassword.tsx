@@ -1,0 +1,66 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { api, type User } from "../lib/api";
+import { useAuth } from "../lib/auth";
+import { AuthFrame } from "./Login";
+
+/** Opened from the welcome email (new user) or the reset email. */
+export default function SetPassword() {
+  const [params] = useSearchParams();
+  const token = params.get("token") ?? "";
+  const { setUser } = useAuth();
+  const nav = useNavigate();
+  const [info, setInfo] = useState<{ purpose: string; email: string; name: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api<{ purpose: string; email: string; name: string }>(`/auth/token?token=${encodeURIComponent(token)}`)
+      .then(setInfo)
+      .catch((e: Error) => setError(e.message));
+  }, [token]);
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    if (f.get("password") !== f.get("confirm")) return setError("The two passwords do not match.");
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api<{ user: User }>("/auth/set-password", { method: "POST", body: JSON.stringify({ token, password: f.get("password") }) });
+      setUser(r.user);
+      nav("/app");
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const isNew = info?.purpose === "invite";
+  return (
+    <AuthFrame>
+      <div>
+        <h1>{isNew ? "Set your password" : "Choose a new password"}</h1>
+        {info && <p>{isNew ? `Welcome, ${info.name}. ` : ""}Account: <strong>{info.email}</strong></p>}
+      </div>
+      {error && <div className="notice notice--error" role="alert">{error}</div>}
+      {info && (
+        <form onSubmit={submit} className="auth-form">
+          <input type="email" autoComplete="username" value={info.email} readOnly hidden />
+          <div className="field">
+            <label htmlFor="password">New password</label>
+            <input id="password" name="password" type="password" required minLength={8} autoComplete="new-password" aria-describedby="pw-hint" />
+            <small id="pw-hint" className="field__hint">At least 8 characters, with letters and numbers.</small>
+          </div>
+          <div className="field">
+            <label htmlFor="confirm">Confirm password</label>
+            <input id="confirm" name="confirm" type="password" required autoComplete="new-password" />
+          </div>
+          <button className="btn btn--primary" disabled={busy}>{busy ? "Saving…" : "Save password and sign in"}</button>
+        </form>
+      )}
+      {!info && error && <Link to="/login" className="link-btn">Go to sign in</Link>}
+    </AuthFrame>
+  );
+}

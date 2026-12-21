@@ -25,3 +25,9 @@ export const IconVideo = () => (
 export const IconLogout = () => (
   <svg viewBox="0 0 24 24" {...base} width="20" height="20" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11" /></svg>
 );
+export const IconBuilding = () => (
+  <svg viewBox="0 0 24 24" {...base} aria-hidden="true"><path d="M3 21h18M5 21V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v16M15 9h3a1 1 0 0 1 1 1v11" /><path d="M8 8h1M11 8h1M8 12h1M11 12h1M8 16h1M11 16h1" /></svg>
+);
+export const IconSettings = () => (
+  <svg viewBox="0 0 24 24" {...base} aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" /></svg>
+);

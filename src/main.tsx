@@ -9,12 +9,15 @@ import "./styles/app.css";
 import { AuthProvider } from "./lib/auth";
 import Landing from "./pages/Landing";
 import Login from "./pages/Login";
-import Shell, { AdminOnly } from "./pages/Shell";
+import Shell, { AdminOnly, MasterOnly, OrgOnly } from "./pages/Shell";
+import SetPassword from "./pages/SetPassword";
 
 const Detect = lazy(() => import("./pages/Detect"));
 const Events = lazy(() => import("./pages/Events"));
 const Users = lazy(() => import("./pages/Users"));
 const Lab = lazy(() => import("./pages/Lab"));
+const Configuration = lazy(() => import("./pages/Configuration"));
+const Organisations = lazy(() => import("./pages/Organisations"));
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -24,11 +27,14 @@ createRoot(document.getElementById("root")!).render(
           <Routes>
             <Route path="/" element={<Landing />} />
             <Route path="/login" element={<Login />} />
+            <Route path="/set-password" element={<SetPassword />} />
             <Route path="/app" element={<Shell />}>
-              <Route index element={<Detect />} />
-              <Route path="events" element={<Events />} />
-              <Route path="lab" element={<AdminOnly><Lab /></AdminOnly>} />
+              <Route index element={<OrgOnly><Detect /></OrgOnly>} />
+              <Route path="events" element={<OrgOnly><Events /></OrgOnly>} />
               <Route path="users" element={<AdminOnly><Users /></AdminOnly>} />
+              <Route path="configuration" element={<AdminOnly><Configuration /></AdminOnly>} />
+              <Route path="organisations" element={<MasterOnly><Organisations /></MasterOnly>} />
+              <Route path="lab" element={<MasterOnly><Lab /></MasterOnly>} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

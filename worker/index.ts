@@ -1,26 +1,36 @@
 // SafetyNet API (Cloudflare Worker). The website itself is served from ./dist as static assets.
 import { Hono, type Context, type Next } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
-import { sign, verify, verifyWithJwks } from "hono/jwt";
+import { sign, verify } from "hono/jwt";
+import { checkPassword, hashPassword, newToken, passwordProblem, sameText, tokenHash } from "./passwords";
+import { GMAIL_SCOPES, connectGmail, linkEmail, mailStatus, sendMail, setSetting } from "./mail";
 
 export interface Env {
   DB: D1Database;
   BUCKET: R2Bucket;
   ASSETS: Fetcher;
   SESSION_SECRET: string;
+  /** Master Administrator (software owner). The password is a Cloudflare secret, never in the code. */
+  MASTER_EMAIL: string;
+  MASTER_PASSWORD?: string;
+  /** Google OAuth Web client, used only to connect Gmail for sending emails. */
   GOOGLE_CLIENT_ID: string;
-  ADMIN_EMAILS: string;
-  DEV_LOGIN: string;
+  GMAIL_CLIENT_SECRET?: string;
 }
 
-type Role = "admin" | "user";
-interface SessionUser { id: string; email: string; name: string; picture: string | null; role: Role }
+// master = software owner (all organisations); admin = organisation administrator; user = organisation employee.
+type Role = "master" | "admin" | "user";
+interface SessionUser { id: string; email: string; name: string; picture: string | null; role: Role; org_id: string | null; org_name: string | null }
 type AppEnv = { Bindings: Env; Variables: { user: SessionUser } };
 
 const COOKIE = "sn_session";
 const SESSION_DAYS = 7;
+const MASTER_ID = "master";
+const INVITE_HOURS = 72;
+const RESET_HOURS = 1;
 const PPE_IDS = ["helmet", "vest", "shoes", "phone"];
 const SOURCES = ["camera", "image", "video"];
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 const app = new Hono<AppEnv>().basePath("/api");
 
@@ -38,35 +48,23 @@ function secret(env: Env): string {
   return env.SESSION_SECRET;
 }
 
-function adminList(env: Env): string[] {
-  return (env.ADMIN_EMAILS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+function masterEmail(env: Env) {
+  return (env.MASTER_EMAIL || "").trim().toLowerCase();
 }
 
-/** Create the user on first sign-in, refresh name/picture after that, and return the stored row. */
-async function upsertUser(env: Env, email: string, name: string, picture: string | null): Promise<SessionUser> {
-  email = email.toLowerCase();
-  const existing = await env.DB.prepare("SELECT id, role FROM users WHERE email = ?").bind(email).first<{ id: string; role: Role }>();
-  if (existing) {
-    // An email listed in ADMIN_EMAILS is always admin; otherwise keep the stored role.
-    const role: Role = adminList(env).includes(email) ? "admin" : existing.role;
-    await env.DB.prepare("UPDATE users SET name = ?, picture = ?, role = ?, last_login_at = datetime('now') WHERE id = ?")
-      .bind(name, picture, role, existing.id).run();
-    return { id: existing.id, email, name, picture, role };
-  }
-  // Admins come from ADMIN_EMAILS. Only when that list is empty does the first person to sign in become admin,
-  // so a fresh install is never locked out.
-  const admins = adminList(env);
-  const count = admins.length ? null : await env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<{ n: number }>();
-  const role: Role = admins.includes(email) || (count !== null && (count?.n ?? 0) === 0) ? "admin" : "user";
-  const id = crypto.randomUUID();
-  await env.DB.prepare("INSERT INTO users (id, email, name, picture, role, last_login_at) VALUES (?, ?, ?, ?, ?, datetime('now'))")
-    .bind(id, email, name, picture, role).run();
-  return { id, email, name, picture, role };
+function masterUser(env: Env): SessionUser {
+  return { id: MASTER_ID, email: masterEmail(env), name: "Master account", picture: null, role: "master", org_id: null, org_name: null };
 }
 
-async function startSession(c: Context<AppEnv>, user: SessionUser) {
+function clean(v: unknown, max = 200): string | null {
+  if (typeof v !== "string") return null;
+  const t = v.trim().slice(0, max);
+  return t || null;
+}
+
+async function startSession(c: Context<AppEnv>, userId: string) {
   const exp = Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400;
-  const token = await sign({ sub: user.id, exp }, secret(c.env), "HS256");
+  const token = await sign({ sub: userId, exp }, secret(c.env), "HS256");
   setCookie(c, COOKIE, token, {
     httpOnly: true,
     secure: new URL(c.req.url).protocol === "https:",
@@ -76,13 +74,18 @@ async function startSession(c: Context<AppEnv>, user: SessionUser) {
   });
 }
 
+const USER_SQL = `SELECT u.id, u.email, u.name, u.picture, u.role, u.org_id, o.name AS org_name
+                  FROM users u LEFT JOIN organizations o ON o.id = u.org_id`;
+
 /** The signed-in user, or null when there is no valid session. */
 async function sessionUser(c: Context<AppEnv>): Promise<SessionUser | null> {
   const token = getCookie(c, COOKIE);
   if (!token) return null;
   try {
     const payload = await verify(token, secret(c.env), "HS256");
-    return await c.env.DB.prepare("SELECT id, email, name, picture, role FROM users WHERE id = ?")
+    if (payload.sub === MASTER_ID) return c.env.MASTER_PASSWORD ? masterUser(c.env) : null;
+    // Only active members of an organisation have a session.
+    return await c.env.DB.prepare(`${USER_SQL} WHERE u.id = ? AND u.status = 'active' AND u.org_id IS NOT NULL`)
       .bind(String(payload.sub)).first<SessionUser>();
   } catch {
     return null;
@@ -96,49 +99,150 @@ async function requireUser(c: Context<AppEnv>, next: Next) {
   await next();
 }
 
+/** Organisation administrator (of their own organisation). */
 async function requireAdmin(c: Context<AppEnv>, next: Next) {
-  if (c.get("user").role !== "admin") return c.json({ error: "Only admins can do this." }, 403);
+  const u = c.get("user");
+  if (u.role !== "admin" || !u.org_id) return c.json({ error: "Only organisation administrators can do this." }, 403);
   await next();
+}
+
+/** Master Administrator (software owner). */
+async function requireMaster(c: Context<AppEnv>, next: Next) {
+  if (c.get("user").role !== "master") return c.json({ error: "Only the Master Administrator can do this." }, 403);
+  await next();
+}
+
+function origin(c: Context<AppEnv>) {
+  return new URL(c.req.url).origin;
+}
+
+/** Create a one-time password link for a user. */
+async function passwordLink(c: Context<AppEnv>, userId: string, purpose: "invite" | "reset") {
+  const { token, hash } = await newToken();
+  const hours = purpose === "invite" ? INVITE_HOURS : RESET_HOURS;
+  await c.env.DB.batch([
+    // A new link replaces older unused links of the same kind.
+    c.env.DB.prepare("DELETE FROM password_tokens WHERE user_id = ? AND purpose = ? AND used_at IS NULL").bind(userId, purpose),
+    c.env.DB.prepare(`INSERT INTO password_tokens (token_hash, user_id, purpose, expires_at) VALUES (?, ?, ?, datetime('now', '+${hours} hours'))`)
+      .bind(hash, userId, purpose),
+  ]);
+  return `${origin(c)}/set-password?token=${encodeURIComponent(token)}`;
+}
+
+/** Email a "set your password" link to a new user. Returns whether the email went out; the link is returned too,
+ *  so an administrator can share it by hand when email is not connected. */
+async function sendInvite(c: Context<AppEnv>, user: { id: string; email: string; name: string }, orgName: string) {
+  const link = await passwordLink(c, user.id, "invite");
+  const mail = linkEmail({
+    heading: `Welcome to SafetyNet, ${user.name}`,
+    intro: `${orgName} has given you access to SafetyNet, the industrial safety compliance system. Set your password to sign in. Your sign-in email is ${user.email}.`,
+    button: "Set your password",
+    link,
+    note: `This link works once and expires in ${INVITE_HOURS} hours. If you were not expecting this email, you can ignore it.`,
+  });
+  try {
+    await sendMail(c.env, user.email, `${orgName}: your SafetyNet account`, mail.text, mail.html);
+    return { emailed: true, link };
+  } catch (e) {
+    console.warn("invite email failed", (e as Error).message);
+    return { emailed: false, link, emailError: (e as Error).message };
+  }
 }
 
 // ---------- auth ----------
 
-/** Tells the login page which sign-in buttons to show. */
-app.get("/config", (c) =>
-  c.json({ googleClientId: c.env.GOOGLE_CLIENT_ID || null, devLogin: c.env.DEV_LOGIN === "true" }),
-);
+/** Sign in with email + password. The Master Administrator signs in the same way. */
+app.post("/auth/login", async (c) => {
+  const body = await c.req.json<{ email?: string; password?: string }>().catch(() => ({} as { email?: string; password?: string }));
+  const email = (body.email ?? "").trim().toLowerCase();
+  const password = body.password ?? "";
+  if (!EMAIL_RE.test(email) || !password) return c.json({ error: "Enter your email and password." }, 400);
 
-/** Google sign-in: the browser sends the ID token from Google Identity Services; we check it against Google's keys. */
-app.post("/auth/google", async (c) => {
-  if (!c.env.GOOGLE_CLIENT_ID) return c.json({ error: "Google sign-in is not set up yet." }, 400);
-  const { credential } = await c.req.json<{ credential?: string }>();
-  if (!credential) return c.json({ error: "Missing Google credential." }, 400);
-  let payload: Record<string, unknown>;
-  try {
-    payload = (await verifyWithJwks(credential, {
-      jwks_uri: "https://www.googleapis.com/oauth2/v3/certs",
-      allowedAlgorithms: ["RS256"],
-      verification: { iss: /^(https:\/\/)?accounts\.google\.com$/, aud: c.env.GOOGLE_CLIENT_ID },
-    })) as Record<string, unknown>;
-  } catch {
-    return c.json({ error: "Google could not confirm this sign-in. Try again." }, 401);
+  // Slow down guessing: at most 5 wrong passwords per email in 15 minutes.
+  const fails = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM login_failures WHERE email = ? AND at > datetime('now', '-15 minutes')")
+    .bind(email).first<{ n: number }>();
+  if ((fails?.n ?? 0) >= 5) return c.json({ error: "Too many wrong attempts. Wait 15 minutes, or use Forgot password." }, 429);
+
+  const fail = async () => {
+    await c.env.DB.batch([
+      c.env.DB.prepare("INSERT INTO login_failures (email) VALUES (?)").bind(email),
+      c.env.DB.prepare("DELETE FROM login_failures WHERE at < datetime('now', '-1 day')"),
+    ]);
+    return c.json({ error: "Email or password is incorrect." }, 401);
+  };
+
+  if (email === masterEmail(c.env)) {
+    if (!c.env.MASTER_PASSWORD || !sameText(password, c.env.MASTER_PASSWORD)) return fail();
+    await startSession(c, MASTER_ID);
+    return c.json({ user: masterUser(c.env) });
   }
-  if (!payload.email || payload.email_verified !== true) {
-    return c.json({ error: "This Google account has no verified email." }, 401);
-  }
-  const user = await upsertUser(c.env, String(payload.email), String(payload.name ?? payload.email), (payload.picture as string) ?? null);
-  await startSession(c, user);
-  return c.json({ user });
+
+  const row = await c.env.DB.prepare("SELECT id, password_hash, status, org_id FROM users WHERE email = ?")
+    .bind(email).first<{ id: string; password_hash: string | null; status: string; org_id: string | null }>();
+  if (!row || !row.org_id || !(await checkPassword(password, row.password_hash))) return fail();
+  if (row.status !== "active") return c.json({ error: "Set your password first, using the link in your welcome email." }, 403);
+  await c.env.DB.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?").bind(row.id).run();
+  await startSession(c, row.id);
+  return c.json({ user: await c.env.DB.prepare(`${USER_SQL} WHERE u.id = ?`).bind(row.id).first<SessionUser>() });
 });
 
-/** Local testing only (DEV_LOGIN=true): sign in without Google. */
-app.post("/auth/dev", async (c) => {
-  if (c.env.DEV_LOGIN !== "true") return c.json({ error: "Demo sign-in is turned off." }, 403);
-  const { email, name } = await c.req.json<{ email?: string; name?: string }>();
-  if (!email || !/^[^@\s]+@[^@\s]+$/.test(email)) return c.json({ error: "Enter a valid email." }, 400);
-  const user = await upsertUser(c.env, email, name || email.split("@")[0], null);
-  await startSession(c, user);
-  return c.json({ user });
+/** Forgot password: email a reset link. The answer is the same whether or not the account exists. */
+app.post("/auth/forgot", async (c) => {
+  const body = await c.req.json<{ email?: string }>().catch(() => ({} as { email?: string }));
+  const email = (body.email ?? "").trim().toLowerCase();
+  const done = c.json({ ok: true, message: "If an account exists for this email, a reset link has been sent. Check your inbox and spam folder." });
+  if (!EMAIL_RE.test(email) || email === masterEmail(c.env)) return done;
+  const user = await c.env.DB.prepare("SELECT id, name, org_id FROM users WHERE email = ? AND org_id IS NOT NULL")
+    .bind(email).first<{ id: string; name: string }>();
+  if (!user) return done;
+  // At most 3 reset emails per account per hour.
+  const recent = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM password_tokens WHERE user_id = ? AND purpose = 'reset' AND created_at > datetime('now', '-1 hour')")
+    .bind(user.id).first<{ n: number }>();
+  if ((recent?.n ?? 0) >= 3) return done;
+  const link = await passwordLink(c, user.id, "reset");
+  const mail = linkEmail({
+    heading: "Reset your SafetyNet password",
+    intro: `Hello ${user.name}, we received a request to reset the password for ${email}.`,
+    button: "Reset password",
+    link,
+    note: `This link works once and expires in ${RESET_HOURS} hour. If you did not ask for this, ignore this email; your password stays the same.`,
+  });
+  try {
+    await sendMail(c.env, email, "Reset your SafetyNet password", mail.text, mail.html);
+  } catch (e) {
+    console.warn("reset email failed", (e as Error).message);
+  }
+  return done;
+});
+
+/** Check a set-password / reset link before showing the form. */
+app.get("/auth/token", async (c) => {
+  const t = c.req.query("token") ?? "";
+  const row = await c.env.DB.prepare(
+    `SELECT t.purpose, u.email, u.name FROM password_tokens t JOIN users u ON u.id = t.user_id
+     WHERE t.token_hash = ? AND t.used_at IS NULL AND t.expires_at > datetime('now')`,
+  ).bind(await tokenHash(t)).first<{ purpose: string; email: string; name: string }>();
+  if (!row) return c.json({ error: "This link is invalid or has expired. Ask your administrator for a new one, or use Forgot password." }, 410);
+  return c.json(row);
+});
+
+/** Set a new password from a one-time link, then sign in. */
+app.post("/auth/set-password", async (c) => {
+  const body = await c.req.json<{ token?: string; password?: string }>().catch(() => ({} as { token?: string; password?: string }));
+  const problem = passwordProblem(body.password);
+  if (problem) return c.json({ error: problem }, 400);
+  const hash = await tokenHash(body.token ?? "");
+  const row = await c.env.DB.prepare(
+    "SELECT user_id FROM password_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > datetime('now')",
+  ).bind(hash).first<{ user_id: string }>();
+  if (!row) return c.json({ error: "This link is invalid or has expired. Ask your administrator for a new one, or use Forgot password." }, 410);
+  const pw = await hashPassword(body.password!);
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE users SET password_hash = ?, status = 'active', last_login_at = datetime('now') WHERE id = ?").bind(pw, row.user_id),
+    c.env.DB.prepare("UPDATE password_tokens SET used_at = datetime('now') WHERE token_hash = ?").bind(hash),
+  ]);
+  await startSession(c, row.user_id);
+  return c.json({ user: await c.env.DB.prepare(`${USER_SQL} WHERE u.id = ?`).bind(row.user_id).first<SessionUser>() });
 });
 
 app.post("/auth/logout", (c) => {
@@ -151,7 +255,15 @@ app.get("/me", async (c) => c.json({ user: await sessionUser(c) }));
 
 // ---------- events (red / non-compliant moments) ----------
 
+/** Which events a person may see: organisation admins see their organisation, users their own, the master none. */
+function eventScope(user: SessionUser, p: string): { sql: string; args: unknown[] } {
+  if (user.role === "admin" && user.org_id) return { sql: `${p}org_id = ?`, args: [user.org_id] };
+  if (user.role === "user" && user.org_id) return { sql: `${p}user_id = ? AND ${p}org_id = ?`, args: [user.id, user.org_id] };
+  return { sql: "0", args: [] };
+}
+
 app.post("/events", requireUser, async (c) => {
+  if (!c.get("user").org_id) return c.json({ error: "Violations are recorded by organisation accounts." }, 403);
   const form = await c.req.formData();
   const meta = JSON.parse(String(form.get("meta") ?? "{}")) as {
     source?: string; required?: string[]; missing?: string[]; peopleTotal?: number; peopleRed?: number; detections?: unknown;
@@ -171,10 +283,10 @@ app.post("/events", requireUser, async (c) => {
   }
 
   await c.env.DB.prepare(
-    `INSERT INTO events (id, user_id, source, required_ppe, missing_ppe, people_total, people_red, detections, image_key)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO events (id, user_id, org_id, source, required_ppe, missing_ppe, people_total, people_red, detections, image_key)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).bind(
-    id, c.get("user").id, meta.source, JSON.stringify(required), JSON.stringify(missing),
+    id, c.get("user").id, c.get("user").org_id, meta.source, JSON.stringify(required), JSON.stringify(missing),
     Math.max(0, Number(meta.peopleTotal) || 0), Math.max(0, Number(meta.peopleRed) || 0),
     JSON.stringify(meta.detections ?? []).slice(0, 50_000), imageKey,
   ).run();
@@ -185,10 +297,10 @@ app.get("/events", requireUser, async (c) => {
   const user = c.get("user");
   const limit = Math.min(Number(c.req.query("limit")) || 50, 200);
   const before = c.req.query("before");
-  // Admins see everyone's events; users see only their own.
-  const where: string[] = [];
-  const args: unknown[] = [];
-  if (user.role !== "admin") { where.push("e.user_id = ?"); args.push(user.id); }
+  // Organisation admins see their organisation's events; users see only their own.
+  const sc = eventScope(user, "e.");
+  const where: string[] = [sc.sql];
+  const args: unknown[] = [...sc.args];
   if (before) { where.push("e.created_at < ?"); args.push(before); }
   const sql = `SELECT e.id, e.source, e.required_ppe, e.missing_ppe, e.people_total, e.people_red, e.image_key,
                       e.reviewed, e.sent_to_training, e.created_at, u.name AS user_name, u.email AS user_email
@@ -208,8 +320,9 @@ app.get("/events", requireUser, async (c) => {
 
 app.get("/events/stats", requireUser, async (c) => {
   const user = c.get("user");
-  const scope = user.role === "admin" ? "" : "WHERE user_id = ?";
-  const args = user.role === "admin" ? [] : [user.id];
+  const sc = eventScope(user, "");
+  const scope = `WHERE ${sc.sql}`;
+  const args = sc.args;
   const total = await c.env.DB.prepare(`SELECT COUNT(*) AS n FROM events ${scope}`).bind(...args).first<{ n: number }>();
   const today = await c.env.DB.prepare(
     `SELECT COUNT(*) AS n FROM events ${scope ? scope + " AND" : "WHERE"} created_at >= date('now')`,
@@ -222,9 +335,10 @@ app.get("/events/stats", requireUser, async (c) => {
 
 app.get("/events/:id/image", requireUser, async (c) => {
   const user = c.get("user");
-  const row = await c.env.DB.prepare("SELECT user_id, image_key FROM events WHERE id = ?")
-    .bind(c.req.param("id")).first<{ user_id: string; image_key: string | null }>();
-  if (!row?.image_key || (user.role !== "admin" && row.user_id !== user.id)) return c.json({ error: "Not found." }, 404);
+  const sc = eventScope(user, "");
+  const row = await c.env.DB.prepare(`SELECT image_key FROM events WHERE id = ? AND ${sc.sql}`)
+    .bind(c.req.param("id"), ...sc.args).first<{ image_key: string | null }>();
+  if (!row?.image_key) return c.json({ error: "Not found." }, 404);
   const obj = await c.env.BUCKET.get(row.image_key);
   if (!obj) return c.json({ error: "Not found." }, 404);
   return new Response(obj.body, { headers: { "content-type": "image/jpeg", "cache-control": "private, max-age=3600" } });
@@ -233,8 +347,8 @@ app.get("/events/:id/image", requireUser, async (c) => {
 /** Admin: copy a violation snapshot into the Training Lab so hard cases feed the next training round. */
 app.post("/events/:id/to-lab", requireUser, requireAdmin, async (c) => {
   const id = c.req.param("id");
-  const ev = await c.env.DB.prepare("SELECT image_key, sent_to_training FROM events WHERE id = ?")
-    .bind(id).first<{ image_key: string | null; sent_to_training: number }>();
+  const ev = await c.env.DB.prepare("SELECT image_key, sent_to_training FROM events WHERE id = ? AND org_id = ?")
+    .bind(id, c.get("user").org_id).first<{ image_key: string | null; sent_to_training: number }>();
   if (!ev?.image_key) return c.json({ error: "This event has no snapshot." }, 404);
   if (ev.sent_to_training) return c.json({ ok: true, already: true });
   const { width, height } = await c.req.json<{ width?: number; height?: number }>().catch(() => ({} as { width?: number; height?: number }));
@@ -287,13 +401,13 @@ app.get("/models/:id/files/:name", requireUser, async (c) => {
   });
 });
 
-app.get("/models", requireUser, requireAdmin, async (c) => {
+app.get("/models", requireUser, requireMaster, async (c) => {
   const { results } = await c.env.DB.prepare("SELECT * FROM models ORDER BY created_at DESC").all<ModelRow>();
   return c.json({ models: results.map(modelOut) });
 });
 
 /** Start a model upload. The browser then sends model.onnx in parts (R2 multipart upload). */
-app.post("/models", requireUser, requireAdmin, async (c) => {
+app.post("/models", requireUser, requireMaster, async (c) => {
   const body = await c.req.json<{ name?: string; config?: Record<string, unknown>; size?: number }>();
   const cfg = body.config;
   if (!cfg || !Array.isArray(cfg.classes) || !Number.isInteger(cfg.inputSize)) {
@@ -311,7 +425,7 @@ app.post("/models", requireUser, requireAdmin, async (c) => {
   return c.json({ id, uploadId: upload.uploadId, partSize: 8 * 1024 * 1024 }, 201);
 });
 
-app.put("/models/:id/parts/:n", requireUser, requireAdmin, async (c) => {
+app.put("/models/:id/parts/:n", requireUser, requireMaster, async (c) => {
   const uploadId = c.req.query("uploadId");
   const n = Number(c.req.param("n"));
   if (!uploadId || !Number.isInteger(n) || n < 1 || n > 10000) return c.json({ error: "Bad part request." }, 400);
@@ -322,7 +436,7 @@ app.put("/models/:id/parts/:n", requireUser, requireAdmin, async (c) => {
   return c.json(part);
 });
 
-app.post("/models/:id/complete", requireUser, requireAdmin, async (c) => {
+app.post("/models/:id/complete", requireUser, requireMaster, async (c) => {
   const { uploadId, parts } = await c.req.json<{ uploadId: string; parts: R2UploadedPart[] }>();
   const id = c.req.param("id");
   const upload = c.env.BUCKET.resumeMultipartUpload(`models/${id}/model.onnx`, uploadId);
@@ -333,7 +447,7 @@ app.post("/models/:id/complete", requireUser, requireAdmin, async (c) => {
 
 /** Activate a model. A model is only switched on if it scores at least as well as the one in use,
  *  unless the administrator confirms {"force": true} (scores from different test sets are not strictly comparable). */
-app.post("/models/:id/activate", requireUser, requireAdmin, async (c) => {
+app.post("/models/:id/activate", requireUser, requireMaster, async (c) => {
   const id = c.req.param("id");
   const next = await c.env.DB.prepare("SELECT * FROM models WHERE id = ?").bind(id).first<ModelRow>();
   if (!next || next.status !== "ready") return c.json({ error: "Model not found or upload not finished." }, 404);
@@ -353,7 +467,7 @@ function pct(v: number | null) {
   return v == null ? "unknown" : `${(v * 100).toFixed(1)}%`;
 }
 
-app.delete("/models/:id", requireUser, requireAdmin, async (c) => {
+app.delete("/models/:id", requireUser, requireMaster, async (c) => {
   const id = c.req.param("id");
   const r = await c.env.DB.prepare("SELECT active FROM models WHERE id = ?").bind(id).first<{ active: number }>();
   if (!r) return c.json({ error: "Not found." }, 404);
@@ -375,12 +489,12 @@ function labOut(r: LabRow) {
   return { ...r, annotations: JSON.parse(r.annotations), url: `/api/lab/images/${r.id}/file` };
 }
 
-app.get("/lab/images", requireUser, requireAdmin, async (c) => {
+app.get("/lab/images", requireUser, requireMaster, async (c) => {
   const { results } = await c.env.DB.prepare("SELECT * FROM lab_images ORDER BY created_at DESC LIMIT 1000").all<LabRow>();
   return c.json({ images: results.map(labOut), classes: LAB_CLASSES });
 });
 
-app.post("/lab/images", requireUser, requireAdmin, async (c) => {
+app.post("/lab/images", requireUser, requireMaster, async (c) => {
   const form = await c.req.formData();
   const file = form.get("image");
   const width = Number(form.get("width")), height = Number(form.get("height"));
@@ -399,7 +513,7 @@ app.post("/lab/images", requireUser, requireAdmin, async (c) => {
   return c.json({ image: labOut(row!) }, 201);
 });
 
-app.get("/lab/images/:id/file", requireUser, requireAdmin, async (c) => {
+app.get("/lab/images/:id/file", requireUser, requireMaster, async (c) => {
   const r = await c.env.DB.prepare("SELECT image_key FROM lab_images WHERE id = ?").bind(c.req.param("id")).first<{ image_key: string }>();
   const obj = r && (await c.env.BUCKET.get(r.image_key));
   if (!obj) return c.json({ error: "Not found." }, 404);
@@ -408,7 +522,7 @@ app.get("/lab/images/:id/file", requireUser, requireAdmin, async (c) => {
   });
 });
 
-app.put("/lab/images/:id", requireUser, requireAdmin, async (c) => {
+app.put("/lab/images/:id", requireUser, requireMaster, async (c) => {
   const { annotations } = await c.req.json<{ annotations?: { label: string; x: number; y: number; w: number; h: number }[] }>();
   if (!Array.isArray(annotations)) return c.json({ error: "annotations must be a list." }, 400);
   const clean = annotations
@@ -419,7 +533,7 @@ app.put("/lab/images/:id", requireUser, requireAdmin, async (c) => {
   return c.json({ ok: true, annotations: clean });
 });
 
-app.delete("/lab/images/:id", requireUser, requireAdmin, async (c) => {
+app.delete("/lab/images/:id", requireUser, requireMaster, async (c) => {
   const r = await c.env.DB.prepare("SELECT image_key FROM lab_images WHERE id = ?").bind(c.req.param("id")).first<{ image_key: string }>();
   if (!r) return c.json({ error: "Not found." }, 404);
   await c.env.BUCKET.delete(r.image_key);
@@ -427,26 +541,269 @@ app.delete("/lab/images/:id", requireUser, requireAdmin, async (c) => {
   return c.json({ ok: true });
 });
 
-// ---------- admin: users and roles ----------
+// ---------- organisation admin: user management ----------
 
-app.get("/admin/users", requireUser, requireAdmin, async (c) => {
-  const { results } = await c.env.DB.prepare(
-    `SELECT u.id, u.email, u.name, u.picture, u.role, u.created_at, u.last_login_at,
-            (SELECT COUNT(*) FROM events e WHERE e.user_id = u.id) AS events
-     FROM users u ORDER BY u.created_at ASC`,
-  ).all();
-  return c.json({ users: results });
+const USER_FIELDS = "id, email, name, role, status, designation, employee_id, mobile, address, aadhaar_last4, created_at, last_login_at";
+
+interface UserInput { name: string; email: string; role: "admin" | "user"; designation: string | null; employee_id: string | null;
+  mobile: string | null; address: string | null; aadhaar_last4: string | null }
+
+/** Validate the Add / Edit user form. Returns the clean values or an error message. */
+function readUserForm(b: Record<string, unknown>): UserInput | string {
+  const name = clean(b.name, 100);
+  const email = (clean(b.email, 200) ?? "").toLowerCase();
+  if (!name) return "Enter the full name.";
+  if (!EMAIL_RE.test(email)) return "Enter a valid email address.";
+  const role = b.role === "admin" ? "admin" : "user";
+  const mobile = clean(b.mobile, 20);
+  if (mobile && !/^\+?[0-9 ]{10,15}$/.test(mobile)) return "Enter a valid mobile number (10 digits, optional +91).";
+  // Aadhaar: only the last 4 digits are accepted and stored (data minimisation).
+  // If a full 12-digit number is typed, only its last 4 digits are kept; the full number is never saved.
+  const digits = typeof b.aadhaar_last4 === "string" ? b.aadhaar_last4.replace(/[\s-]/g, "") : "";
+  if (digits && !/^([0-9]{4}|[0-9]{12})$/.test(digits)) return "Aadhaar: enter the last 4 digits.";
+  const aadhaar = digits ? digits.slice(-4) : null;
+  return { name, email, role, designation: clean(b.designation, 100), employee_id: clean(b.employee_id, 50), mobile,
+    address: clean(b.address, 300), aadhaar_last4: aadhaar };
+}
+
+app.get("/org/users", requireUser, requireAdmin, async (c) => {
+  const { results } = await c.env.DB.prepare(`SELECT ${USER_FIELDS} FROM users WHERE org_id = ? ORDER BY name COLLATE NOCASE`)
+    .bind(c.get("user").org_id).all();
+  return c.json({ users: results, mail: await mailStatus(c.env) });
 });
 
-app.patch("/admin/users/:id", requireUser, requireAdmin, async (c) => {
-  const { role } = await c.req.json<{ role?: Role }>();
-  if (role !== "admin" && role !== "user") return c.json({ error: "Role must be admin or user." }, 400);
-  const id = c.req.param("id");
-  if (id === c.get("user").id && role === "user") {
-    const admins = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").first<{ n: number }>();
-    if ((admins?.n ?? 0) <= 1) return c.json({ error: "You are the only admin. Make someone else admin first." }, 400);
+app.post("/org/users", requireUser, requireAdmin, async (c) => {
+  const f = readUserForm(await c.req.json());
+  if (typeof f === "string") return c.json({ error: f }, 400);
+  if (f.email === masterEmail(c.env) || (await c.env.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(f.email).first())) {
+    return c.json({ error: "A SafetyNet account already uses this email." }, 409);
   }
-  await c.env.DB.prepare("UPDATE users SET role = ? WHERE id = ?").bind(role, id).run();
+  const me = c.get("user");
+  const id = crypto.randomUUID();
+  await c.env.DB.prepare(
+    `INSERT INTO users (id, org_id, email, name, role, status, designation, employee_id, mobile, address, aadhaar_last4)
+     VALUES (?, ?, ?, ?, ?, 'invited', ?, ?, ?, ?, ?)`,
+  ).bind(id, me.org_id, f.email, f.name, f.role, f.designation, f.employee_id, f.mobile, f.address, f.aadhaar_last4).run();
+  const invite = await sendInvite(c, { id, email: f.email, name: f.name }, me.org_name ?? "Your organisation");
+  const user = await c.env.DB.prepare(`SELECT ${USER_FIELDS} FROM users WHERE id = ?`).bind(id).first();
+  return c.json({ user, invite }, 201);
+});
+
+app.put("/org/users/:id", requireUser, requireAdmin, async (c) => {
+  const me = c.get("user");
+  const id = c.req.param("id");
+  const cur = await c.env.DB.prepare("SELECT role, email, status FROM users WHERE id = ? AND org_id = ?").bind(id, me.org_id)
+    .first<{ role: string; email: string; status: string }>();
+  if (!cur) return c.json({ error: "User not found." }, 404);
+  const f = readUserForm(await c.req.json());
+  if (typeof f === "string") return c.json({ error: f }, 400);
+  if (f.email !== cur.email && (f.email === masterEmail(c.env) || (await c.env.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(f.email).first()))) {
+    return c.json({ error: "A SafetyNet account already uses this email." }, 409);
+  }
+  if (cur.role === "admin" && f.role !== "admin" && (await adminCount(c.env, me.org_id!)) <= 1) {
+    return c.json({ error: "Every organisation needs at least one administrator. Make someone else administrator first." }, 400);
+  }
+  await c.env.DB.prepare(
+    `UPDATE users SET email = ?, name = ?, role = ?, designation = ?, employee_id = ?, mobile = ?, address = ?, aadhaar_last4 = ?
+     WHERE id = ? AND org_id = ?`,
+  ).bind(f.email, f.name, f.role, f.designation, f.employee_id, f.mobile, f.address, f.aadhaar_last4, id, me.org_id).run();
+  return c.json({ user: await c.env.DB.prepare(`SELECT ${USER_FIELDS} FROM users WHERE id = ?`).bind(id).first() });
+});
+
+async function adminCount(env: Env, orgId: string) {
+  const r = await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE org_id = ? AND role = 'admin'").bind(orgId).first<{ n: number }>();
+  return r?.n ?? 0;
+}
+
+app.delete("/org/users/:id", requireUser, requireAdmin, async (c) => {
+  const me = c.get("user");
+  const id = c.req.param("id");
+  if (id === me.id) return c.json({ error: "You cannot delete your own account." }, 400);
+  const cur = await c.env.DB.prepare("SELECT role FROM users WHERE id = ? AND org_id = ?").bind(id, me.org_id).first<{ role: string }>();
+  if (!cur) return c.json({ error: "User not found." }, 404);
+  // Violations stay in the log for audit, so the account is closed rather than erased.
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM password_tokens WHERE user_id = ?").bind(id),
+    c.env.DB.prepare(
+      `UPDATE users SET org_id = NULL, status = 'invited', password_hash = NULL, email = 'deleted-' || id || '@deleted.invalid',
+       mobile = NULL, address = NULL, aadhaar_last4 = NULL WHERE id = ?`,
+    ).bind(id),
+  ]);
+  return c.json({ ok: true });
+});
+
+/** Send a fresh "set your password" email (e.g. the first one expired). */
+app.post("/org/users/:id/invite", requireUser, requireAdmin, async (c) => {
+  const me = c.get("user");
+  const u = await c.env.DB.prepare("SELECT id, email, name FROM users WHERE id = ? AND org_id = ?").bind(c.req.param("id"), me.org_id)
+    .first<{ id: string; email: string; name: string }>();
+  if (!u) return c.json({ error: "User not found." }, 404);
+  return c.json({ invite: await sendInvite(c, u, me.org_name ?? "Your organisation") });
+});
+
+// ---------- organisation admin: configuration (departments and cameras) ----------
+
+const MAC_RE = /^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/;
+
+app.get("/org/config", requireUser, requireAdmin, async (c) => {
+  const org = c.get("user").org_id;
+  const deps = await c.env.DB.prepare("SELECT id, name, created_at FROM departments WHERE org_id = ? ORDER BY name COLLATE NOCASE").bind(org).all();
+  const cams = await c.env.DB.prepare(
+    "SELECT id, department_id, name, location, mac_address, stream_url, created_at FROM cameras WHERE org_id = ? ORDER BY created_at",
+  ).bind(org).all();
+  return c.json({ departments: deps.results, cameras: cams.results });
+});
+
+app.post("/org/departments", requireUser, requireAdmin, async (c) => {
+  const name = clean((await c.req.json<{ name?: string }>()).name, 80);
+  if (!name) return c.json({ error: "Enter a department name." }, 400);
+  const org = c.get("user").org_id;
+  if (await c.env.DB.prepare("SELECT 1 FROM departments WHERE org_id = ? AND name = ? COLLATE NOCASE").bind(org, name).first()) {
+    return c.json({ error: "A department with this name already exists." }, 409);
+  }
+  const id = crypto.randomUUID();
+  await c.env.DB.prepare("INSERT INTO departments (id, org_id, name) VALUES (?, ?, ?)").bind(id, org, name).run();
+  return c.json({ department: { id, name } }, 201);
+});
+
+app.put("/org/departments/:id", requireUser, requireAdmin, async (c) => {
+  const name = clean((await c.req.json<{ name?: string }>()).name, 80);
+  if (!name) return c.json({ error: "Enter a department name." }, 400);
+  const r = await c.env.DB.prepare("UPDATE departments SET name = ? WHERE id = ? AND org_id = ?").bind(name, c.req.param("id"), c.get("user").org_id).run();
+  if (!r.meta.changes) return c.json({ error: "Department not found." }, 404);
+  return c.json({ ok: true });
+});
+
+app.delete("/org/departments/:id", requireUser, requireAdmin, async (c) => {
+  const org = c.get("user").org_id;
+  const id = c.req.param("id");
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM cameras WHERE department_id = ? AND org_id = ?").bind(id, org),
+    c.env.DB.prepare("DELETE FROM departments WHERE id = ? AND org_id = ?").bind(id, org),
+  ]);
+  return c.json({ ok: true });
+});
+
+function readCamera(b: Record<string, unknown>) {
+  const name = clean(b.name, 60);
+  if (!name) return "Enter a camera name, for example Cam 1.";
+  const mac = clean(b.mac_address, 17);
+  if (mac && !MAC_RE.test(mac)) return "MAC address must look like 00:1A:2B:3C:4D:5E.";
+  const url = clean(b.stream_url, 500);
+  if (url && !/^(https?|rtsp|rtsps):\/\//i.test(url)) return "Stream URL must start with http://, https:// or rtsp://.";
+  return { name, location: clean(b.location, 80), mac_address: mac ? mac.toUpperCase().replace(/-/g, ":") : null, stream_url: url };
+}
+
+app.post("/org/departments/:id/cameras", requireUser, requireAdmin, async (c) => {
+  const org = c.get("user").org_id;
+  const dep = c.req.param("id");
+  if (!(await c.env.DB.prepare("SELECT 1 FROM departments WHERE id = ? AND org_id = ?").bind(dep, org).first())) {
+    return c.json({ error: "Department not found." }, 404);
+  }
+  const f = readCamera(await c.req.json());
+  if (typeof f === "string") return c.json({ error: f }, 400);
+  const id = crypto.randomUUID();
+  await c.env.DB.prepare("INSERT INTO cameras (id, org_id, department_id, name, location, mac_address, stream_url) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(id, org, dep, f.name, f.location, f.mac_address, f.stream_url).run();
+  return c.json({ camera: { id, department_id: dep, ...f } }, 201);
+});
+
+app.put("/org/cameras/:id", requireUser, requireAdmin, async (c) => {
+  const f = readCamera(await c.req.json());
+  if (typeof f === "string") return c.json({ error: f }, 400);
+  const r = await c.env.DB.prepare("UPDATE cameras SET name = ?, location = ?, mac_address = ?, stream_url = ? WHERE id = ? AND org_id = ?")
+    .bind(f.name, f.location, f.mac_address, f.stream_url, c.req.param("id"), c.get("user").org_id).run();
+  if (!r.meta.changes) return c.json({ error: "Camera not found." }, 404);
+  return c.json({ ok: true });
+});
+
+app.delete("/org/cameras/:id", requireUser, requireAdmin, async (c) => {
+  await c.env.DB.prepare("DELETE FROM cameras WHERE id = ? AND org_id = ?").bind(c.req.param("id"), c.get("user").org_id).run();
+  return c.json({ ok: true });
+});
+
+// ---------- Master Administrator: organisations and email ----------
+
+app.get("/master/orgs", requireUser, requireMaster, async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT o.id, o.name, o.created_at,
+            (SELECT COUNT(*) FROM users u WHERE u.org_id = o.id) AS users,
+            (SELECT COUNT(*) FROM cameras k WHERE k.org_id = o.id) AS cameras,
+            (SELECT group_concat(u.email, ', ') FROM users u WHERE u.org_id = o.id AND u.role = 'admin') AS admins
+     FROM organizations o ORDER BY o.created_at DESC`,
+  ).all();
+  return c.json({ orgs: results, mail: await mailStatus(c.env) });
+});
+
+/** Create an organisation and its first administrator, with the email and password the master chose. */
+app.post("/master/orgs", requireUser, requireMaster, async (c) => {
+  const b = await c.req.json<Record<string, unknown>>();
+  const orgName = clean(b.org_name, 120);
+  const name = clean(b.admin_name, 100);
+  const email = (clean(b.admin_email, 200) ?? "").toLowerCase();
+  if (!orgName) return c.json({ error: "Enter the organisation name." }, 400);
+  if (!name) return c.json({ error: "Enter the administrator's name." }, 400);
+  if (!EMAIL_RE.test(email)) return c.json({ error: "Enter a valid administrator email." }, 400);
+  const problem = passwordProblem(b.admin_password);
+  if (problem) return c.json({ error: `Password: ${problem}` }, 400);
+  if (email === masterEmail(c.env) || (await c.env.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(email).first())) {
+    return c.json({ error: "A SafetyNet account already uses this email." }, 409);
+  }
+  const orgId = crypto.randomUUID();
+  const userId = crypto.randomUUID();
+  await c.env.DB.batch([
+    c.env.DB.prepare("INSERT INTO organizations (id, name) VALUES (?, ?)").bind(orgId, orgName),
+    c.env.DB.prepare("INSERT INTO users (id, org_id, email, name, role, status, password_hash) VALUES (?, ?, ?, ?, 'admin', 'active', ?)")
+      .bind(userId, orgId, email, name, await hashPassword(String(b.admin_password))),
+  ]);
+  return c.json({ org: { id: orgId, name: orgName } }, 201);
+});
+
+app.get("/master/gmail/start", requireUser, requireMaster, async (c) => {
+  if (!c.env.GMAIL_CLIENT_SECRET) return c.text("GMAIL_CLIENT_SECRET is not set in Cloudflare yet.", 400);
+  const state = await sign({ p: "gmail", exp: Math.floor(Date.now() / 1000) + 600 }, secret(c.env), "HS256");
+  const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  url.search = new URLSearchParams({
+    client_id: c.env.GOOGLE_CLIENT_ID, redirect_uri: `${origin(c)}/api/master/gmail/callback`, response_type: "code",
+    scope: GMAIL_SCOPES, access_type: "offline", prompt: "consent", state,
+  }).toString();
+  return c.redirect(url.toString());
+});
+
+app.get("/master/gmail/callback", requireUser, requireMaster, async (c) => {
+  const back = (q: string) => c.redirect(`/app/organisations?${q}`);
+  try {
+    const p = await verify(c.req.query("state") ?? "", secret(c.env), "HS256");
+    if (p.p !== "gmail") throw new Error("bad state");
+  } catch {
+    return back("gmail=error&reason=" + encodeURIComponent("The request expired. Try again."));
+  }
+  if (c.req.query("error")) return back("gmail=error&reason=" + encodeURIComponent(c.req.query("error")!));
+  try {
+    const sender = await connectGmail(c.env, c.req.query("code") ?? "", `${origin(c)}/api/master/gmail/callback`);
+    return back("gmail=connected&sender=" + encodeURIComponent(sender));
+  } catch (e) {
+    return back("gmail=error&reason=" + encodeURIComponent((e as Error).message));
+  }
+});
+
+app.post("/master/gmail/test", requireUser, requireMaster, async (c) => {
+  const mail = linkEmail({
+    heading: "Email sending works",
+    intro: "This is a test from SafetyNet. Welcome and password-reset emails will be sent from this address.",
+    button: "Open SafetyNet", link: origin(c), note: "No action is needed.",
+  });
+  try {
+    await sendMail(c.env, masterEmail(c.env), "SafetyNet test email", mail.text, mail.html);
+    return c.json({ ok: true });
+  } catch (e) {
+    return c.json({ error: (e as Error).message }, 502);
+  }
+});
+
+app.post("/master/gmail/disconnect", requireUser, requireMaster, async (c) => {
+  await setSetting(c.env.DB, "gmail_refresh_token", null);
+  await setSetting(c.env.DB, "gmail_sender", null);
   return c.json({ ok: true });
 });
 
