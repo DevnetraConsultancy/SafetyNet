@@ -657,3 +657,14 @@ tr.is-removed td { background: #FBF3F3; }
 .clock__foot { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
 .clock__foot .muted { color: #A3A39C; font-size: 13px; }
 .clock__foot .btn--sm { padding: 6px 12px; font-size: 14px; }
+
+/* Users table: view and edit mode */
+.users-table .person { min-width: 200px; }
+.users-table .person > div { margin-top: 2px; }
+.person-edit { display: grid; gap: 6px; min-width: 210px; }
+.person-edit__email { font-size: 14px; padding: 2px 2px 0; }
+.cell-input--short { min-width: 80px; width: 90px; }
+.table-wrap.is-editing { box-shadow: 0 0 0 2px var(--ink); }
+.users-table .added-on { min-width: 130px; }
+.link-btn--danger { color: #D2232A; margin-top: 4px; display: inline-block; }
+.signout-confirm { display: grid; gap: 6px; margin-top: 6px; font-size: 13px; white-space: normal; }

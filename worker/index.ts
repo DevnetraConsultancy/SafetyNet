@@ -76,7 +76,16 @@ async function startSession(c: Context<AppEnv>, userId: string) {
   const v = userId === MASTER_ID
     ? await masterVersion(c.env)
     : (await c.env.DB.prepare("SELECT session_version AS v FROM users WHERE id = ?").bind(userId).first<{ v: number }>())?.v ?? 0;
-  const token = await sign({ sub: userId, v, exp }, secret(c.env), "HS256");
+  let sid: string | undefined;
+  if (userId !== MASTER_ID) {
+    // One row per browser/device; expired rows of this user are cleaned up here.
+    sid = crypto.randomUUID();
+    await c.env.DB.batch([
+      c.env.DB.prepare("DELETE FROM user_sessions WHERE user_id = ? AND expires_at <= datetime('now')").bind(userId),
+      c.env.DB.prepare(`INSERT INTO user_sessions (id, user_id, expires_at) VALUES (?, ?, datetime('now', '+${SESSION_DAYS} days'))`).bind(sid, userId),
+    ]);
+  }
+  const token = await sign(sid ? { sub: userId, v, sid, exp } : { sub: userId, v, exp }, secret(c.env), "HS256");
   setCookie(c, COOKIE, token, {
     httpOnly: true,
     secure: new URL(c.req.url).protocol === "https:",
@@ -99,8 +108,11 @@ async function sessionUser(c: Context<AppEnv>): Promise<SessionUser | null> {
       return c.env.MASTER_PASSWORD && payload.v === (await masterVersion(c.env)) ? masterUser(c.env) : null;
     }
     // Only active members of an organisation, with a session issued after their last password change.
-    return await c.env.DB.prepare(`${USER_SQL} WHERE u.id = ? AND u.status = 'active' AND u.org_id IS NOT NULL AND u.session_version = ?`)
-      .bind(String(payload.sub), Number(payload.v)).first<SessionUser>();
+    // Sessions issued with a device id must still exist (an administrator's Sign Out removes them).
+    const sid = typeof payload.sid === "string" ? payload.sid : null;
+    return await c.env.DB.prepare(`${USER_SQL} WHERE u.id = ? AND u.status = 'active' AND u.org_id IS NOT NULL AND u.session_version = ?
+        AND (? IS NULL OR EXISTS (SELECT 1 FROM user_sessions s WHERE s.id = ? AND s.user_id = u.id AND s.expires_at > datetime('now')))`)
+      .bind(String(payload.sub), Number(payload.v), sid, sid).first<SessionUser>();
   } catch {
     return null;
   }
@@ -268,12 +280,20 @@ app.post("/auth/set-password", async (c) => {
     // Any other unused link for this account stops working too.
     c.env.DB.prepare("DELETE FROM password_tokens WHERE user_id = ? AND used_at IS NULL").bind(row.user_id),
     c.env.DB.prepare("DELETE FROM login_failures WHERE email = (SELECT email FROM users WHERE id = ?)").bind(row.user_id),
+    c.env.DB.prepare("DELETE FROM user_sessions WHERE user_id = ?").bind(row.user_id),
   ]);
   await startSession(c, row.user_id);
   return c.json({ user: await c.env.DB.prepare(`${USER_SQL} WHERE u.id = ?`).bind(row.user_id).first<SessionUser>() });
 });
 
-app.post("/auth/logout", (c) => {
+app.post("/auth/logout", async (c) => {
+  const token = getCookie(c, COOKIE);
+  if (token) {
+    try {
+      const p = await verify(token, secret(c.env), "HS256");
+      if (typeof p.sid === "string") await c.env.DB.prepare("DELETE FROM user_sessions WHERE id = ?").bind(p.sid).run();
+    } catch { /* already invalid */ }
+  }
   deleteCookie(c, COOKIE, { path: "/" });
   return c.json({ ok: true });
 });
@@ -610,7 +630,9 @@ function readUserForm(b: Record<string, unknown>): UserInput | string {
 }
 
 app.get("/org/users", requireUser, requireAdmin, async (c) => {
-  const { results } = await c.env.DB.prepare(`SELECT ${USER_FIELDS} FROM users WHERE org_id = ? ORDER BY name COLLATE NOCASE`)
+  const { results } = await c.env.DB.prepare(`SELECT ${USER_FIELDS},
+      (SELECT COUNT(*) FROM user_sessions s WHERE s.user_id = users.id AND s.expires_at > datetime('now')) AS devices
+      FROM users WHERE org_id = ? ORDER BY name COLLATE NOCASE`)
     .bind(c.get("user").org_id).all();
   return c.json({ users: results, mail: await mailStatus(c.env) });
 });
@@ -671,10 +693,26 @@ app.delete("/org/users/:id", requireUser, requireAdmin, async (c) => {
   // Violations stay in the log for audit, so the account is closed rather than erased.
   await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM password_tokens WHERE user_id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM user_sessions WHERE user_id = ?").bind(id),
     c.env.DB.prepare(
       `UPDATE users SET org_id = NULL, status = 'invited', password_hash = NULL, session_version = session_version + 1, email = 'deleted-' || id || '@deleted.invalid',
        mobile = NULL, address = NULL, aadhaar_last4 = NULL WHERE id = ?`,
     ).bind(id),
+  ]);
+  return c.json({ ok: true });
+});
+
+/** Sign a user out of every browser and device. Their password still works, so they can sign in again. */
+app.post("/org/users/:id/signout", requireUser, requireAdmin, async (c) => {
+  const me = c.get("user");
+  const id = c.req.param("id");
+  if (id === me.id) return c.json({ error: "Use Sign Out at the bottom of the menu to sign yourself out." }, 400);
+  if (!(await c.env.DB.prepare("SELECT 1 FROM users WHERE id = ? AND org_id = ?").bind(id, me.org_id).first())) {
+    return c.json({ error: "User not found." }, 404);
+  }
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE users SET session_version = session_version + 1 WHERE id = ?").bind(id),
+    c.env.DB.prepare("DELETE FROM user_sessions WHERE user_id = ?").bind(id),
   ]);
   return c.json({ ok: true });
 });
