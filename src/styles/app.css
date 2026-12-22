@@ -668,3 +668,41 @@ tr.is-removed td { background: #FBF3F3; }
 .users-table .added-on { min-width: 130px; }
 .link-btn--danger { color: #D2232A; margin-top: 4px; display: inline-block; }
 .signout-confirm { display: grid; gap: 6px; margin-top: 6px; font-size: 13px; white-space: normal; }
+
+/* Organisation Management: header with pencil, two-line user list */
+.org-head__title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.org-head__text p { font: 600 15px/1.2 var(--font-display); color: var(--steel); }
+.pencil-btn { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--line); background: #fff; color: var(--ink); cursor: pointer; padding: 0; }
+.pencil-btn:hover { background: var(--yellow); border-color: var(--ink); }
+.pencil-btn:focus-visible { outline: 2px solid var(--ink); box-shadow: 0 0 0 4px var(--yellow); }
+.pencil-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.users-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.users-head h2 { font-size: 24px; display: flex; align-items: center; gap: 10px; }
+.users-head__count { font: 600 14px/1 var(--font-body); background: var(--ink); color: var(--yellow); border-radius: 999px; padding: 4px 10px; }
+.ulist { list-style: none; margin: 0; padding: 0; background: var(--panel, #fff); border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; }
+.ulist.is-editing { box-shadow: 0 0 0 2px var(--ink); }
+.urow { display: grid; grid-template-columns: 40px minmax(0, 1fr) 140px auto; gap: 16px; align-items: start; padding: 16px 18px; border-top: 1px solid var(--line); }
+.urow:first-child { border-top: 0; }
+.urow.is-new { background: #FFFBEA; }
+.urow.is-removed { background: #FBF3F3; }
+.urow.is-removed .ufield__value, .urow.is-removed .cell-input { text-decoration: line-through; color: var(--steel); }
+.urow__avatar { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: #EDEDE8; color: var(--ink); font: 700 15px/1 var(--font-display); }
+.urow__avatar.is-admin { background: var(--ink); color: var(--yellow); }
+.urow__main { display: grid; gap: 12px; min-width: 0; }
+.urow__line { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr) 170px; gap: 14px; }
+.ufield { display: grid; gap: 4px; min-width: 0; align-content: start; }
+.ufield__label { font: 500 12px/1.2 var(--font-body); color: #7E8A92; }
+.ufield__value { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ufield__value--name { font-weight: 700; font-size: 16px; }
+.ufield--address .ufield__value { white-space: normal; overflow-wrap: anywhere; }
+.pill-row { display: flex; flex-wrap: wrap; gap: 4px; }
+.urow .cell-input { min-width: 0; width: 100%; }
+.urow__side { display: grid; gap: 4px; justify-items: start; align-content: start; font-size: 15px; }
+.urow__side .added-on { white-space: nowrap; }
+.urow__tool { width: 36px; display: flex; justify-content: flex-end; }
+.urow__tool .icon-btn { white-space: nowrap; }
+@media (max-width: 1100px) {
+  .urow { grid-template-columns: 40px minmax(0, 1fr) auto; }
+  .urow__side { grid-column: 2; }
+  .urow__line, .urow__line--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

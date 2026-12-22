@@ -43,14 +43,16 @@ export default function Users() {
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  function startEdit() {
-    setDrafts((rows ?? []).map(toDraft));
+  const blank = (): Draft => ({ key: `new-${++newCount.current}`, name: "", email: "", designation: "", employee_id: "", mobile: "", aadhaar: "", address: "", role: "user" });
+  function startEdit(withNew: boolean) {
+    const list = (rows ?? []).map(toDraft);
+    setDrafts(withNew ? [blank(), ...list] : list);
     setError(null);
     setSigningOut(null);
     setEditing(true);
   }
   function addDraft() {
-    setDrafts((l) => [...l, { key: `new-${++newCount.current}`, name: "", email: "", designation: "", employee_id: "", mobile: "", aadhaar: "", address: "", role: "user" }]);
+    setDrafts((l) => [blank(), ...l]);
   }
   const removing = drafts.filter((d) => d.remove && d.id).length;
 
@@ -116,26 +118,31 @@ export default function Users() {
           {me?.org_logo ? <img src={orgLogoUrl(me.org_logo)} alt={`${me.org_name} logo`} /> : <span aria-hidden="true">{initials(me?.org_name ?? "")}</span>}
         </div>
         <div className="org-head__text">
-          <h1>{me?.org_name ?? "Organisation"}</h1>
-          <p>Organisation management: your organisation's name and logo, and who can use SafetyNet.</p>
-        </div>
-        <button className="btn btn--ghost" onClick={() => setOrgForm(true)}>Edit Organisation</button>
-      </header>
-      <div className="section-head">
-        <div>
-          <h2>Users</h2>
-          <p>{editing ? "Change the details below, then select Save. All changes are saved together." : "Select Edit to add, change or remove users, or to sign a user out."}</p>
-        </div>
-        {!editing ? (
-          <button className="btn btn--primary" onClick={startEdit} disabled={!rows}>Edit</button>
-        ) : (
-          <div className="row-actions">
-            <button className="btn btn--ghost" disabled={busy} onClick={() => { setEditing(false); setError(null); }}>Cancel</button>
-            <button className="btn btn--primary" disabled={busy} onClick={save}>
-              {busy ? "Saving…" : removing ? `Save (Delete ${removing})` : "Save"}
+          <div className="org-head__title">
+            <h1>{me?.org_name ?? "Organisation"}</h1>
+            <button className="pencil-btn" onClick={() => setOrgForm(true)} aria-label="Edit organisation name and logo" title="Edit Organisation">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4" /></svg>
             </button>
           </div>
-        )}
+          <p>Organisation Management</p>
+        </div>
+      </header>
+
+      <div className="users-head">
+        <h2>Users <span className="users-head__count">{rows?.length ?? ""}</span></h2>
+        <div className="row-actions">
+          <button className="btn btn--ghost btn--sm" onClick={() => { if (!editing) startEdit(true); else addDraft(); }} disabled={!rows || busy}>+ Add User</button>
+          {!editing ? (
+            <button className="btn btn--primary btn--sm" onClick={() => startEdit(false)} disabled={!rows}>Edit</button>
+          ) : (
+            <>
+              <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => { setEditing(false); setError(null); }}>Cancel</button>
+              <button className="btn btn--primary btn--sm" disabled={busy} onClick={save}>
+                {busy ? "Saving…" : removing ? `Save (Delete ${removing})` : "Save"}
+              </button>
+            </>
+          )}
+        </div>
       </div>
       {mail && !mail.sender && (
         <div className="notice" style={{ marginBottom: 12 }}>
@@ -144,98 +151,99 @@ export default function Users() {
       )}
       {error && <div className="notice notice--error" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
       {rows && (
-        <div className={`table-wrap ${editing ? "is-editing" : ""}`}>
-          <table className={`data-table users-table ${editing ? "data-table--edit" : ""}`}>
-            <thead>
-              <tr>
-                <th>Name, Designation and Email</th><th>Employee ID</th><th>Mobile</th><th>Aadhaar</th><th>Address</th>
-                <th>Access</th><th>Last Logged In</th>{editing && <th className="tool-cell"><span className="sr-only">Remove</span></th>}
-              </tr>
-            </thead>
-            <tbody>
-              {!editing && rows.map((r) => (
-                <tr key={r.id}>
-                  <td className="person">
-                    <b>{r.name}</b>{r.id === me?.id && <span className="muted"> (you)</span>}
-                    {r.designation && <div>{r.designation}</div>}
-                    <div className="muted">{r.email}</div>
-                  </td>
-                  <td className="mono">{r.employee_id ?? "—"}</td>
-                  <td className="mono">{r.mobile ?? "—"}</td>
-                  <td className="mono">{maskAadhaar(r.aadhaar_last4)}</td>
-                  <td className="muted" style={{ minWidth: 120, maxWidth: 220 }}>{r.address ?? "—"}</td>
-                  <td>
-                    <div className="pill-stack">
-                      {r.role === "admin" ? <span className="pill pill--admin">Administrator</span> : <span className="pill">User</span>}
-                      {r.status === "active" ? <span className="pill pill--ok">Active</span> : (
-                        <>
-                          <span className="pill pill--wait">Invited</span>
-                          <button className="link-btn link-btn--sm" onClick={() => resend(r)}>Resend Link</button>
-                        </>
+        <ul className={`ulist ${editing ? "is-editing" : ""}`} aria-label="Users">
+          {(editing ? drafts : rows.map(toDraft)).map((d) => {
+            const r = d.id ? rows.find((x) => x.id === d.id) : undefined;
+            const self = d.id === me?.id;
+            const off = !!d.remove;
+            const set = (p: Partial<Draft>) => setDrafts((l) => l.map((x) => (x.key === d.key ? { ...x, ...p } : x)));
+            const field = (k: "designation" | "employee_id" | "mobile" | "aadhaar" | "address", label: string, view: string, extra?: { mono?: boolean; ph?: string; max: number }) => (
+              <div className={`ufield ufield--${k}`}>
+                <span className="ufield__label">{label}</span>
+                {editing ? (
+                  <input className={`cell-input ${extra?.mono ? "mono" : ""}`} value={d[k]} disabled={off} placeholder={r ? undefined : extra?.ph}
+                    maxLength={extra?.max} aria-label={label} onChange={(e) => set({ [k]: e.target.value })} />
+                ) : (
+                  <span className={`ufield__value ${extra?.mono ? "mono" : ""} ${view === "—" ? "muted" : ""}`} title={view}>{view}</span>
+                )}
+              </div>
+            );
+            return (
+              <li key={d.key} className={`urow ${off ? "is-removed" : ""} ${!r ? "is-new" : ""}`}>
+                <span className={`urow__avatar ${d.role === "admin" ? "is-admin" : ""}`} aria-hidden="true">{initials(d.name || "?")}</span>
+                <div className="urow__main">
+                  <div className="urow__line">
+                    <div className="ufield ufield--name">
+                      <span className="ufield__label">Name</span>
+                      {editing ? (
+                        <input className="cell-input" value={d.name} disabled={off} onChange={(e) => set({ name: e.target.value })} aria-label="Full Name" placeholder="Full Name" maxLength={100} />
+                      ) : (
+                        <span className="ufield__value ufield__value--name" title={d.name}>{d.name}{self && <span className="muted"> (you)</span>}</span>
                       )}
                     </div>
-                  </td>
-                  <td className="added-on"><LastLogin row={r} /></td>
-                </tr>
-              ))}
-              {editing && drafts.map((d) => {
-                const r = d.id ? rows.find((x) => x.id === d.id) : undefined;
-                const self = d.id === me?.id;
-                const set = (p: Partial<Draft>) => setDrafts((l) => l.map((x) => (x.key === d.key ? { ...x, ...p } : x)));
-                const off = d.remove;
-                return (
-                  <tr key={d.key} className={off ? "is-removed" : ""}>
-                    <td className="person-edit">
-                      <input className="cell-input" value={d.name} disabled={off} onChange={(e) => set({ name: e.target.value })} aria-label="Full Name" placeholder="Full Name" maxLength={100} />
-                      <input className="cell-input" value={d.designation} disabled={off} onChange={(e) => set({ designation: e.target.value })} aria-label="Designation" placeholder="Designation" maxLength={100} />
-                      {d.id ? <div className="muted person-edit__email" title="The sign-in email cannot be changed">{d.email}</div>
-                        : <input className="cell-input" type="email" value={d.email} onChange={(e) => set({ email: e.target.value })} aria-label="Email" placeholder="Email" maxLength={200} />}
-                    </td>
-                    <td><input className="cell-input mono" value={d.employee_id} disabled={off} onChange={(e) => set({ employee_id: e.target.value })} aria-label="Employee ID" maxLength={50} /></td>
-                    <td><input className="cell-input mono" value={d.mobile} disabled={off} onChange={(e) => set({ mobile: e.target.value })} aria-label="Mobile" placeholder="+91 98xxxxxxxx" maxLength={20} /></td>
-                    <td><input className="cell-input mono cell-input--short" value={d.aadhaar} disabled={off} inputMode="numeric" onChange={(e) => set({ aadhaar: e.target.value })} aria-label="Aadhaar, last 4 digits" placeholder="Last 4" maxLength={14} /></td>
-                    <td><input className="cell-input" value={d.address} disabled={off} onChange={(e) => set({ address: e.target.value })} aria-label="Address" maxLength={300} /></td>
-                    <td>
-                      <select className="cell-input" value={d.role} disabled={off} onChange={(e) => set({ role: e.target.value as Draft["role"] })} aria-label="Access">
-                        <option value="user">User</option>
-                        <option value="admin">Administrator</option>
-                      </select>
-                    </td>
-                    <td className="added-on">
-                      {!r ? <span className="pill pill--new">New</span> : <>
-                        <LastLogin row={r} />
-                        {!self && !off && r.status === "active" && (signingOut === r.id ? (
-                          <span className="signout-confirm">
-                            <span>Sign out of all devices?</span>
-                            <span className="row-actions">
-                              <button className="icon-btn icon-btn--danger" onClick={() => signOut(r.id)}>Sign Out</button>
-                              <button className="icon-btn" onClick={() => setSigningOut(null)}>Keep</button>
-                            </span>
-                          </span>
-                        ) : (
-                          <button className="link-btn link-btn--sm link-btn--danger" onClick={() => setSigningOut(r.id)}>Sign Out</button>
-                        ))}
-                      </>}
-                    </td>
-                    <td className="tool-cell">
-                      {self ? null : off ? (
-                        <button className="icon-btn" onClick={() => set({ remove: false })}>Undo</button>
+                    {field("designation", "Designation", d.designation || "—", { ph: "e.g. Safety Officer", max: 100 })}
+                    <div className="ufield ufield--email">
+                      <span className="ufield__label">Email</span>
+                      {editing && !r ? (
+                        <input className="cell-input" type="email" value={d.email} onChange={(e) => set({ email: e.target.value })} aria-label="Email" placeholder="name@company.com" maxLength={200} />
                       ) : (
-                        <button className="round-btn round-btn--danger" aria-label={`Remove ${d.name || "new user"}`} title="Remove User"
-                          onClick={() => (d.id && r ? set({ remove: true }) : setDrafts((l) => l.filter((x) => x.key !== d.key)))}>
-                          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>
-                        </button>
+                        <span className="ufield__value" title={editing ? "The sign-in email cannot be changed" : d.email}>{d.email}</span>
                       )}
-                    </td>
-                  </tr>
-                );
-              })}
-              {editing && (
-                <tr className="add-row"><td colSpan={8}><button className="add-row__btn" onClick={addDraft}>+ Add User</button></td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+                    </div>
+                    <div className="ufield ufield--access">
+                      <span className="ufield__label">Access</span>
+                      {editing ? (
+                        <select className="cell-input" value={d.role} disabled={off} onChange={(e) => set({ role: e.target.value as Draft["role"] })} aria-label="Access">
+                          <option value="user">User</option>
+                          <option value="admin">Administrator</option>
+                        </select>
+                      ) : (
+                        <span className="pill-row">
+                          {d.role === "admin" ? <span className="pill pill--admin">Administrator</span> : <span className="pill">User</span>}
+                          {r?.status === "active" ? <span className="pill pill--ok">Active</span> : <span className="pill pill--wait">Invited</span>}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="urow__line urow__line--2">
+                    {field("employee_id", "Employee ID", d.employee_id || "—", { mono: true, max: 50 })}
+                    {field("mobile", "Mobile", d.mobile || "—", { mono: true, ph: "+91 98xxxxxxxx", max: 20 })}
+                    {field("address", "Address", d.address || "—", { max: 300 })}
+                    {field("aadhaar", "Aadhaar", maskAadhaar(d.aadhaar || null), { mono: true, ph: "Last 4", max: 14 })}
+                  </div>
+                </div>
+                <div className="urow__side">
+                  <span className="ufield__label">Last Logged In</span>
+                  {!r ? <span className="pill pill--new">New</span> : <span className="added-on"><LastLogin row={r} /></span>}
+                  {!editing && r?.status === "invited" && <button className="link-btn link-btn--sm" onClick={() => resend(r)}>Resend Link</button>}
+                  {editing && r && !self && !off && r.status === "active" && (signingOut === r.id ? (
+                    <span className="signout-confirm">
+                      <span>Sign out of all devices?</span>
+                      <span className="row-actions">
+                        <button className="icon-btn icon-btn--danger" onClick={() => signOut(r.id)}>Sign Out</button>
+                        <button className="icon-btn" onClick={() => setSigningOut(null)}>Keep</button>
+                      </span>
+                    </span>
+                  ) : (
+                    <button className="link-btn link-btn--sm link-btn--danger" onClick={() => setSigningOut(r.id)}>Sign Out</button>
+                  ))}
+                </div>
+                {editing && (
+                  <div className="urow__tool">
+                    {self ? null : off ? (
+                      <button className="icon-btn" onClick={() => set({ remove: false })}>Undo</button>
+                    ) : (
+                      <button className="round-btn round-btn--danger" aria-label={`Remove ${d.name || "new user"}`} title="Remove User"
+                        onClick={() => (r ? set({ remove: true }) : setDrafts((l) => l.filter((x) => x.key !== d.key)))}>
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
       )}
       {invites.length > 0 && <InviteResult items={invites} onClose={() => setInvites([])} />}
       {orgForm && me && <OrgForm name={me.org_name ?? ""} logo={me.org_logo ?? null} onClose={() => setOrgForm(false)}
