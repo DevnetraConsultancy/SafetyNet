@@ -17,20 +17,12 @@ const when = (s: string) => {
 };
 const PAGE = 24;
 
-function imageSize(url: string) {
-  return new Promise<{ width: number; height: number }>((res, rej) => {
-    const img = new Image();
-    img.onload = () => res({ width: img.naturalWidth, height: img.naturalHeight });
-    img.onerror = () => rej(new Error("A snapshot could not be loaded."));
-    img.src = url;
-  });
-}
-
 /** Master Administrator: violation snapshots from every organisation, to build the next training set. */
 export default function TrainingData() {
   const [items, setItems] = useState<Item[] | null>(null);
   const [orgs, setOrgs] = useState<Org[]>([]);
   const [total, setTotal] = useState(0);
+  const [unusable, setUnusable] = useState(0);
   const [org, setOrg] = useState("");
   const [pending, setPending] = useState(true);
   const [page, setPage] = useState(0);
@@ -42,8 +34,8 @@ export default function TrainingData() {
     const q = new URLSearchParams({ limit: String(PAGE), offset: String(page * PAGE) });
     if (org) q.set("org", org);
     if (pending) q.set("pending", "1");
-    api<{ items: Item[]; total: number; orgs: Org[] }>(`/master/training?${q}`)
-      .then((r) => { setItems(r.items); setTotal(r.total); setOrgs(r.orgs); })
+    api<{ items: Item[]; total: number; unusable: number; orgs: Org[] }>(`/master/training?${q}`)
+      .then((r) => { setItems(r.items); setTotal(r.total); setUnusable(r.unusable); setOrgs(r.orgs); })
       .catch((e: Error) => setMsg({ ok: false, text: e.message }));
   }, [org, pending, page]);
   useEffect(load, [load]);
@@ -53,12 +45,12 @@ export default function TrainingData() {
   const allOnPage = !!items?.length && items.every((i) => picked.has(i.id));
   const chosen = (items ?? []).filter((i) => picked.has(i.id));
 
-  async function toLab() {
+  async function toLab(all: boolean) {
     setBusy("lab"); setMsg(null);
     try {
-      const withSize = await Promise.all(chosen.filter((i) => !i.sent_to_training).map(async (i) => ({ id: i.id, ...(await imageSize(i.image_url)) })));
-      const r = await api<{ added: number }>("/master/training/to-lab", { method: "POST", body: JSON.stringify({ items: withSize }) });
-      setMsg({ ok: true, text: `${r.added} snapshot${r.added === 1 ? "" : "s"} added to the Training Lab. Label them there, then export for Colab.` });
+      const body = all ? { all: true, org: org || undefined } : { ids: chosen.filter((i) => !i.sent_to_training).map((i) => i.id) };
+      const r = await api<{ added: number }>("/master/training/to-lab", { method: "POST", body: JSON.stringify(body) });
+      setMsg({ ok: true, text: `${r.added} snapshot${r.added === 1 ? "" : "s"} added to the Training Lab with suggested boxes. Check and save each one there; only saved images are used for training.` });
       setPicked(new Set());
       load();
     } catch (e) {
@@ -136,10 +128,16 @@ export default function TrainingData() {
         <span className="num"><b>{chosen.length}</b> selected</span>
         <span style={{ flex: 1 }} />
         <button className="btn btn--ghost btn--sm" disabled={!chosen.length || !!busy} onClick={downloadZip}>{busy === "zip" ? "Preparing Zip…" : "Download Zip"}</button>
-        <button className="btn btn--primary btn--sm" disabled={!chosen.length || !!busy} onClick={toLab}>{busy === "lab" ? "Adding…" : "Add to Training Lab"}</button>
+        <button className="btn btn--ghost btn--sm" disabled={!pending || !total || !!busy} onClick={() => toLab(true)}>Add All ({pending ? total : 0})</button>
+        <button className="btn btn--primary btn--sm" disabled={!chosen.some((i) => !i.sent_to_training) || !!busy} onClick={() => toLab(false)}>{busy === "lab" ? "Adding…" : "Add to Training Lab"}</button>
       </div>
       {msg && <div className={`notice ${msg.ok ? "notice--ok" : "notice--error"}`} role="status" style={{ marginBottom: 12 }}>{msg.text}</div>}
 
+      {unusable > 0 && (
+        <div className="notice" style={{ marginBottom: 12 }}>
+          {unusable} snapshot{unusable === 1 ? " is" : "s are"} not listed: saved with boxes drawn on the picture, or from an organisation that opted out or no longer exists. These are not used for training.
+        </div>
+      )}
       {items && items.length === 0 && (
         <div className="panel empty"><strong>No Snapshots</strong>Violation snapshots from organisations will appear here.</div>
       )}

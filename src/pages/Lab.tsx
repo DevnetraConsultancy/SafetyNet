@@ -8,7 +8,7 @@ interface LabImage { id: string; url: string; width: number; height: number; sou
 interface ModelRow {
   id: string; name: string; map50_95: number | null; map50: number | null; size_bytes: number | null;
   status: "uploading" | "ready"; active: boolean; created_at: string; activated_at: string | null;
-  config: { classes: string[]; inputSize: number; metrics?: { per_class?: Record<string, number>; test_images?: number }; previous?: { map50_95: number; map50: number } | null };
+  config: { classes: string[]; inputSize: number; metrics?: { per_class?: Record<string, number>; test_images?: number }; previous?: { model_id?: string; map50_95: number; map50: number; per_class?: Record<string, number> } | null };
 }
 
 const COLAB_URL = "https://colab.research.google.com/github/DevnetraConsultancy/SafetyNet/blob/main/notebooks/SafetyNet_Train_PPE_Model.ipynb";
@@ -91,7 +91,8 @@ export default function Lab() {
 
 function ImagesTab({ images, classes, reload, setError }: { images: LabImage[]; classes: string[]; reload: () => Promise<void>; setError: (s: string | null) => void }) {
   const [uploading, setUploading] = useState<{ done: number; total: number } | null>(null);
-  const [open, setOpen] = useState<number | null>(null);
+  // The list as it was when the first image was opened, so saving (which can take an image out of the filter) skips nothing.
+  const [open, setOpen] = useState<{ ids: string[]; i: number } | null>(null);
   const [filter, setFilter] = useState<"all" | "new" | "labeled">("all");
   const list = useMemo(() => images.filter((i) => filter === "all" || i.status === filter), [images, filter]);
 
@@ -125,7 +126,8 @@ function ImagesTab({ images, classes, reload, setError }: { images: LabImage[]; 
     await reload();
   }
 
-  const current = open !== null ? list[open] : null;
+  const current = open ? images.find((im) => im.id === open.ids[open.i]) : undefined;
+  const go = (step: number) => (open && open.ids[open.i + step] ? () => setOpen({ ids: open.ids, i: open.i + step }) : undefined);
 
   return (
     <section className="lab-section">
@@ -141,23 +143,23 @@ function ImagesTab({ images, classes, reload, setError }: { images: LabImage[]; 
             </button>
           ))}
         </div>
-        <p className="panel__hint" style={{ margin: 0 }}>Add images the model gets wrong: low light, distance, partial view. Violations sent from the log appear here too.</p>
+        <p className="panel__hint" style={{ margin: 0 }}>Add images the model gets wrong: low light, distance, partial view. Add workers in full PPE too: violation snapshots mostly show missing PPE.</p>
       </div>
 
       {list.length === 0 ? (
         <div className="table-wrap"><div className="empty">
           <h2>{images.length ? "Nothing in This Filter" : "No Training Images Yet"}</h2>
-          <p>Upload site images, or use "Add to Training Set" in the Violation log.</p>
+          <p>Upload site images, or add violation snapshots from the Training Data page.</p>
         </div></div>
       ) : (
         <ul className="lab-grid">
           {list.map((im, i) => (
             <li key={im.id} className="lab-card">
-              <button className="lab-card__img" onClick={() => setOpen(i)} aria-label="Annotate Image">
+              <button className="lab-card__img" onClick={() => setOpen({ ids: list.map((x) => x.id), i })} aria-label="Annotate Image">
                 <img src={im.url} alt="" loading="lazy" />
               </button>
               <div className="lab-card__meta">
-                <span className={`status-chip ${im.status === "labeled" ? "is-done" : ""}`}>{im.status === "labeled" ? `${im.annotations.length} boxes` : "To annotate"}</span>
+                <span className={`status-chip ${im.status === "labeled" ? "is-done" : ""}`}>{im.status === "labeled" ? `${im.annotations.length} ${im.annotations.length === 1 ? "box" : "boxes"}` : im.annotations.length ? `${im.annotations.length} suggested` : "To annotate"}</span>
                 <span className="lab-card__src">{im.source === "event" ? "From Violation" : "Upload"}</span>
                 <button className="link-btn" onClick={() => remove(im.id)} aria-label="Delete Image">Delete</button>
               </div>
@@ -166,12 +168,12 @@ function ImagesTab({ images, classes, reload, setError }: { images: LabImage[]; 
         </ul>
       )}
 
-      {current && open !== null && (
+      {current && (
         <Annotator
-          src={current.url} width={current.width} height={current.height} classes={classes} initial={current.annotations}
+          src={current.url} width={current.width} height={current.height} classes={classes} initial={current.annotations} checked={current.status === "labeled"}
           onClose={() => setOpen(null)}
-          onPrev={open > 0 ? () => setOpen(open - 1) : undefined}
-          onNext={open < list.length - 1 ? () => setOpen(open + 1) : undefined}
+          onPrev={go(-1)}
+          onNext={go(1)}
           onSave={async (annotations) => { await api(`/lab/images/${current.id}`, { method: "PUT", body: JSON.stringify({ annotations }) }); await reload(); }}
         />
       )}
@@ -242,18 +244,61 @@ function ExportTab({ images, labeled }: { images: LabImage[]; labeled: number })
         {exportError && <div className="notice notice--error" role="alert" style={{ marginTop: 12 }}>{exportError}</div>}
       </div>
 
-      <div className="panel">
-        <h2>Train in Google Colab</h2>
-        <p className="panel__hint">Free GPU training. The notebook merges public PPE datasets with your export.</p>
-        <ol className="loop">
-          <li><div><b>Open the Notebook</b><p>Use the button below and sign in with Google. Choose Runtime → Change runtime type → T4 GPU.</p></div></li>
-          <li><div><b>Add Your Export</b><p>In step 4 of the notebook set <code>ADD_LAB_EXPORT = True</code> and select the zip you downloaded.</p></div></li>
-          <li><div><b>Run All</b><p>Runtime → Run all. Training takes about 1 to 2 hours. Augmentation (flip, brightness, blur, rotation) runs automatically.</p></div></li>
-          <li><div><b>Upload the Result</b><p>The notebook downloads <code>safetynet-model.zip</code>. Upload it in the Models tab.</p></div></li>
-        </ol>
-        <a className="btn btn--ghost" href={COLAB_URL} target="_blank" rel="noreferrer" style={{ marginTop: 14 }}>Open Notebook in Colab</a>
-      </div>
+      <TrainPanel labeled={labeled} />
     </section>
+  );
+}
+
+/** Creates the short-lived code that lets the notebook read the annotated images and the deployed model. */
+function TrainPanel({ labeled }: { labeled: number }) {
+  const [access, setAccess] = useState<{ code: string; expires: number } | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function copy(code: string) {
+    try { await navigator.clipboard.writeText(code); setNote("Copied. Paste it in the notebook when it asks."); }
+    catch { setNote("Select the code and copy it by hand."); }
+  }
+  async function create() {
+    setBusy(true); setNote(null);
+    try {
+      const r = await api<{ code: string; expires: number }>("/master/colab-code", { method: "POST" });
+      setAccess(r);
+      await copy(r.code);
+    } catch (e) { setNote((e as Error).message); }
+    finally { setBusy(false); }
+  }
+  async function revoke() {
+    try { await api("/master/colab-code", { method: "DELETE" }); setAccess(null); setNote("Access code cancelled."); }
+    catch (e) { setNote((e as Error).message); }
+  }
+  const until = access && new Date(access.expires * 1000);
+
+  return (
+    <div className="panel">
+      <h2>Train in Google Colab</h2>
+      <p className="panel__hint">The notebook fetches your {labeled} annotated image{labeled === 1 ? "" : "s"} and the deployed model by itself, adds public datasets, trains, and compares both models on the same photos.</p>
+      <ol className="loop">
+        <li><div><b>Create the Access Code</b><p>It is copied for you. It can only read training data and stops working after 2 hours.</p></div></li>
+        <li><div><b>Open the Notebook and Run All</b><p>Choose Runtime → Run all, then paste the code when asked. Use an A100 or G4 GPU. Do not save the notebook to GitHub.</p></div></li>
+        <li><div><b>Upload the Result</b><p>The notebook downloads <code>safetynet-model.zip</code>. Upload it in the Models tab, check the comparison, then deploy.</p></div></li>
+      </ol>
+      <div className="form-actions" style={{ justifyContent: "flex-start", flexWrap: "wrap" }}>
+        <button className="btn btn--primary" onClick={create} disabled={busy}>{busy ? "Creating…" : access ? "Create New Code" : "Create Access Code"}</button>
+        <a className="btn btn--ghost" href={COLAB_URL} target="_blank" rel="noreferrer">Open Notebook in Colab</a>
+      </div>
+      {access && until && (
+        <div className="field" style={{ marginTop: 14 }}>
+          <label htmlFor="colab-code">Access Code (Valid Until {String(until.getHours()).padStart(2, "0")}:{String(until.getMinutes()).padStart(2, "0")})</label>
+          <input id="colab-code" className="mono" readOnly value={access.code} onFocus={(e) => e.target.select()} />
+          <div style={{ display: "flex", gap: 14, marginTop: 8 }}>
+            <button className="link-btn" onClick={() => copy(access.code)}>Copy Code</button>
+            <button className="link-btn" onClick={revoke}>Cancel Code</button>
+          </div>
+        </div>
+      )}
+      {note && <div className="notice" role="status" style={{ marginTop: 12 }}>{note}</div>}
+    </div>
   );
 }
 
@@ -361,7 +406,11 @@ function ModelsTab({ models, reload, setError }: { models: ModelRow[]; reload: (
   }
 
   const [confirmId, setConfirmId] = useState<string | null>(null);
-  const better = (m: ModelRow) => !active || active.id === m.id || active.map50_95 == null || (m.map50_95 != null && m.map50_95 >= active.map50_95);
+  const better = (m: ModelRow) => {
+    if (!active || active.id === m.id) return true;
+    const base = samePhotos(active, m)?.map50_95 ?? active.map50_95;
+    return base == null || (m.map50_95 != null && m.map50_95 >= base);
+  };
 
   return (
     <section className="lab-section">
@@ -415,7 +464,7 @@ function ModelsTab({ models, reload, setError }: { models: ModelRow[]; reload: (
                       )}
                       {confirmId === m.id && (
                         <span className="confirm-inline" role="group" aria-label="Confirm Deployment">
-                          <span>Lower mAP than the deployed model. Deploy to Live monitoring?</span>
+                          <span>Lower mAP than the deployed model. Deploy to Live Monitoring?</span>
                           <button className="btn btn--stop btn--sm" onClick={() => activate(m.id, true)}>Confirm Deploy</button>
                           <button className="link-btn" onClick={() => setConfirmId(null)}>Cancel</button>
                         </span>
@@ -434,9 +483,14 @@ function ModelsTab({ models, reload, setError }: { models: ModelRow[]; reload: (
   );
 }
 
+/** The deployed model's scores on the candidate's own test photos, when the notebook measured them. */
+const samePhotos = (current: ModelRow, next: ModelRow) => (next.config.previous?.model_id === current.id ? next.config.previous : null);
+
 function Compare({ current, next }: { current: ModelRow; next: ModelRow }) {
-  const classes = [...new Set([...Object.keys(current.config.metrics?.per_class ?? {}), ...Object.keys(next.config.metrics?.per_class ?? {})])];
-  const win = next.map50_95 != null && current.map50_95 != null && next.map50_95 >= current.map50_95;
+  const same = samePhotos(current, next);
+  const old = same ?? { map50_95: current.map50_95, map50: current.map50, per_class: current.config.metrics?.per_class };
+  const classes = [...new Set([...Object.keys(old.per_class ?? {}), ...Object.keys(next.config.metrics?.per_class ?? {})])];
+  const win = next.map50_95 != null && old.map50_95 != null && next.map50_95 >= old.map50_95;
   const row = (label: string, a?: number | null, b?: number | null) => (
     <tr key={label}>
       <th scope="row">{label}</th>
@@ -451,13 +505,13 @@ function Compare({ current, next }: { current: ModelRow; next: ModelRow }) {
         <h2>Deployed vs Candidate</h2>
         <span className={`status-chip ${win ? "is-live" : "is-stop"}`}>{win ? "Candidate Is Better" : "Deployed Model Is Better"}</span>
       </div>
-      <p className="panel__hint">Scored on each model's own test set. For a strict comparison, score both in the notebook (step 7) on the same images.</p>
+      <p className="panel__hint">{same ? "Both models were scored by the notebook on the same test photos." : "Scored on each model's own test set, so the numbers are not strictly comparable."}</p>
       <table className="mini-table compare__table">
         <thead><tr><th /><th>{current.name}</th><th>{next.name}</th><th>Change (pts)</th></tr></thead>
         <tbody>
-          {row("mAP@0.50:0.95", current.map50_95, next.map50_95)}
-          {row("mAP@0.50", current.map50, next.map50)}
-          {classes.map((c) => row(classLabel(c), current.config.metrics?.per_class?.[c], next.config.metrics?.per_class?.[c]))}
+          {row("mAP@0.50:0.95", old.map50_95, next.map50_95)}
+          {row("mAP@0.50", old.map50, next.map50)}
+          {classes.map((c) => row(classLabel(c), old.per_class?.[c], next.config.metrics?.per_class?.[c]))}
         </tbody>
       </table>
     </div>

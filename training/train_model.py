@@ -33,7 +33,7 @@ def main(settings_path: str) -> None:
     export_dir = Path(s["export_dir"]); export_dir.mkdir(parents=True, exist_ok=True)
 
     # Resume only a run with the same model size and the same training data. Otherwise keep the old
-    # checkpoints aside and start fresh (e.g. after changing MODEL_SIZE or adding a Lab export).
+    # checkpoints aside and start fresh (e.g. after changing MODEL_SIZE or adding Lab photos).
     # The key uses the photo list (not exact boxes), so tiny differences from re-running the person
     # auto-labeller on a new Colab machine do not throw away a half-finished run.
     ann = json.loads((Path(s["dataset_dir"]) / "train" / "_annotations.coco.json").read_text())
@@ -42,10 +42,7 @@ def main(settings_path: str) -> None:
                "data": hashlib.sha1(json.dumps(photos).encode()).hexdigest()}
     key_file = ckpt / "run.json"
     finished = ckpt / "finished.txt"  # written when a run completes, so the next run starts fresh
-    # Runs started before 2026-12-20 20:00 UTC stored a key made from the exact annotation bytes.
-    old_key = dict(run_key, data=hashlib.sha1(
-        (Path(s["dataset_dir"]) / "train" / "_annotations.coco.json").read_bytes()).hexdigest())
-    changed = not key_file.exists() or json.loads(key_file.read_text()) not in (run_key, old_key)
+    changed = not key_file.exists() or json.loads(key_file.read_text()) != run_key
     if any(ckpt.iterdir()) and (changed or finished.exists()):
         if changed:
             old = ckpt.with_name(f"{ckpt.name}_old_{time.strftime('%Y%m%d_%H%M%S')}")

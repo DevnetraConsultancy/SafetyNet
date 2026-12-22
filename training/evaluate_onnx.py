@@ -21,7 +21,11 @@ MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
 
+MIN_OWN = 20  # fewer own test photos than this say nothing reliable
+
+
 def evaluate(onnx_path: str | Path, test_dir: str | Path, classes: list[str], threshold: float = 0.001) -> dict:
+    """Scores on every test photo, plus "own_photos" for the Training Lab photos among them when there are enough."""
     test_dir = Path(test_dir)
     with contextlib.redirect_stdout(io.StringIO()):
         gt = COCO(str(test_dir / "_annotations.coco.json"))
@@ -58,18 +62,28 @@ def evaluate(onnx_path: str | Path, test_dir: str | Path, classes: list[str], th
         return {"map50_95": 0.0, "map50": 0.0, "per_class": {}}
     with contextlib.redirect_stdout(io.StringIO()):
         dt = gt.loadRes(results)
+    out = _score(gt, dt, gt.getImgIds())
+    own = [i["id"] for i in gt.loadImgs(gt.getImgIds()) if i.get("own")]
+    if len(own) >= MIN_OWN:
+        out["own_photos"] = {**_score(gt, dt, own), "images": len(own)}
+    return out
+
+
+def _score(gt: COCO, dt: COCO, img_ids: list[int]) -> dict:
+    with contextlib.redirect_stdout(io.StringIO()):
         ev = COCOeval(gt, dt, "bbox")
+        ev.params.imgIds = sorted(img_ids)
         ev.evaluate()
         ev.accumulate()
         ev.summarize()
+    names = {c["id"]: c["name"] for c in gt.loadCats(gt.getCatIds())}
     per_class = {}
-    id_to_name = {v: k for k, v in name_to_gt_id.items()}
     prec = ev.eval["precision"]  # [T, R, K, A, M]
     for k_idx, cat_id in enumerate(ev.params.catIds):
         p = prec[:, :, k_idx, 0, -1]
         p = p[p > -1]
         if p.size:
-            per_class[id_to_name[int(cat_id)]] = round(float(p.mean()), 4)
+            per_class[names[int(cat_id)]] = round(float(p.mean()), 4)
     return {"map50_95": round(float(ev.stats[0]), 4), "map50": round(float(ev.stats[1]), 4), "per_class": per_class}
 
 

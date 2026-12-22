@@ -29,15 +29,16 @@ For hot reload of the website, run `npx wrangler dev` in one terminal and `npm r
 
 ## Training the PPE model
 
-Open `notebooks/SafetyNet_Train_PPE_Model.ipynb` in Google Colab (free T4 GPU) and run all cells. Choose **Runtime → Change runtime type → T4 GPU** first; the notebook stops if there is no GPU. Do not use "Save in GitHub" in Colab: it commits to `main`. It:
+In **Training Lab → Export and Train**, create an access code, open the notebook in Google Colab, choose **Run all** (A100 or G4 GPU) and paste the code. Do not use "Save in GitHub" in Colab: it commits to `main`. The notebook:
 
-1. downloads public PPE datasets (Ultralytics Construction-PPE, CC BY 4.0; optional Roboflow Universe sets),
-2. merges them with your Training Lab export (`training/prepare_dataset.py`),
-3. fine-tunes RF-DETR with augmentation (flip, brightness, blur, rotation, noise) in `training/train_model.py`,
-4. exports ONNX and scores it on the test split (`training/evaluate_onnx.py`), optionally next to the deployed model,
+1. fetches the checked Training Lab photos and the deployed model with the code (read only, valid for 2 hours),
+2. downloads public datasets whose licences allow commercial use ([training/DATASETS.md](training/DATASETS.md)),
+3. merges everything (`training/prepare_dataset.py`) and fine-tunes RF-DETR (`training/train_model.py`),
+4. scores the new and the deployed model on the same test photos (`training/evaluate_onnx.py`),
 5. downloads `safetynet-model.zip`.
 
-Upload that zip in **Training Lab → Models** and press **Deploy**. Deploy is refused if its mAP is lower than the deployed model.
+Upload that zip in **Training Lab → Models** and press **Deploy**. Nothing goes live by itself, and Deploy is refused if the new model scored lower.
+Violation snapshots have boxes drawn on them, so each new violation also stores an unmarked copy for training, unless the organisation is set to **Opted Out** on the Organisations page.
 If you edit the scripts in `training/`, rebuild the notebook with `python3 training/build_notebook.py`.
 
 ## Going live

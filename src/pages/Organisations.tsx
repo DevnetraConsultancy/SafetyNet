@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { Modal } from "../components/Modal";
 
-interface Org { id: string; name: string; created_at: string; users: number; cameras: number; admins: string | null }
+interface Org { id: string; name: string; created_at: string; users: number; cameras: number; admins: string | null; training_opt_out: number }
 interface MailStatus { clientSecretSet: boolean; sender: string | null }
 
 const day = (s: string) => { const d = new Date(s.replace(" ", "T") + "Z"); return `${String(d.getDate()).padStart(2, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}-${d.getFullYear()}`; };
@@ -34,6 +34,16 @@ export default function Organisations() {
       : { ok: false, text: `Gmail was not connected: ${params.get("reason") ?? "unknown error"}` });
     setParams({}, { replace: true });
   }, [params, setParams]);
+
+  async function setTraining(o: Org, optOut: boolean) {
+    setError(null);
+    try {
+      await api(`/master/orgs/${o.id}/training`, { method: "PUT", body: JSON.stringify({ opt_out: optOut }) });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    load();
+  }
 
   async function testMail() {
     setMailMsg(null);
@@ -82,7 +92,7 @@ export default function Organisations() {
       ) : (
         <div className="table-wrap">
           <table className="data-table">
-            <thead><tr><th>Organisation</th><th>Administrators</th><th>Users</th><th>Cameras</th><th>Created</th></tr></thead>
+            <thead><tr><th>Organisation</th><th>Administrators</th><th>Users</th><th>Cameras</th><th>Model Training</th><th>Created</th></tr></thead>
             <tbody>
               {orgs.map((o) => (
                 <tr key={o.id}>
@@ -90,6 +100,12 @@ export default function Organisations() {
                   <td>{o.admins ?? <span className="muted">—</span>}</td>
                   <td className="mono">{o.users}</td>
                   <td className="mono">{o.cameras}</td>
+                  <td>
+                    <select aria-label={`Model Training for ${o.name}`} value={o.training_opt_out ? "out" : "in"} onChange={(e) => setTraining(o, e.target.value === "out")}>
+                      <option value="in">Snapshots Used</option>
+                      <option value="out">Opted Out</option>
+                    </select>
+                  </td>
                   <td className="muted">{day(o.created_at)}</td>
                 </tr>
               ))}

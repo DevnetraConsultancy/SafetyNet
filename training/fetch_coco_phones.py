@@ -1,16 +1,18 @@
 """Download the COCO 2017 images that show a person with a mobile phone, for the "phone" class.
 
-COCO (cocodataset.org): annotations CC BY 4.0; images keep their Flickr licences.
+COCO (cocodataset.org): annotations CC BY 4.0; every photo keeps its own Flickr licence. Only photos whose licence
+allows commercial use are taken (see COMMERCIAL); the NonCommercial and NoDerivs ones are left out.
 Writes <out>/_annotations.coco.json (only "person" and "cell phone" boxes) plus the images,
 which prepare_dataset.py reads with --coco <out>.
 
-    python fetch_coco_phones.py --out /content/sources/coco-phones --max-images 3000
+    python fetch_coco_phones.py --out /content/sources/coco-phones
 """
 from __future__ import annotations
 
 import argparse
 import json
 import random
+import time
 import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -18,6 +20,10 @@ from pathlib import Path
 
 ANN_URL = "http://images.cocodataset.org/annotations/annotations_trainval2017.zip"
 IMG_URL = "http://images.cocodataset.org/{split}/{file}"
+
+
+# COCO licence ids: 4 = CC BY, 5 = CC BY-SA, 7 = no known copyright restrictions, 8 = United States Government work.
+COMMERCIAL = {4, 5, 7, 8}
 
 
 def load_instances(cache: Path) -> list[tuple[str, dict]]:
@@ -37,7 +43,7 @@ def select(ann: dict) -> dict:
     person, phone = cats["person"], cats["cell phone"]
     has_phone = {a["image_id"] for a in ann["annotations"] if a["category_id"] == phone and not a.get("iscrowd")}
     has_person = {a["image_id"] for a in ann["annotations"] if a["category_id"] == person}
-    keep = has_phone & has_person
+    keep = has_phone & has_person & {i["id"] for i in ann["images"] if i["license"] in COMMERCIAL}
     return {
         "images": [im for im in ann["images"] if im["id"] in keep],
         "annotations": [a for a in ann["annotations"] if a["image_id"] in keep and a["category_id"] in (person, phone)],
@@ -48,7 +54,7 @@ def select(ann: dict) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", required=True, type=Path)
-    ap.add_argument("--max-images", type=int, default=3000, help="0 = every image with a person and a phone")
+    ap.add_argument("--max-images", type=int, default=0, help="0 = every image with a person and a phone")
     ap.add_argument("--seed", type=int, default=42)
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
@@ -71,12 +77,14 @@ def main() -> None:
         dest = a.out / im["file_name"]
         if dest.exists():
             return True
-        try:
-            with urllib.request.urlopen(IMG_URL.format(split=im["_split"], file=im["file_name"]), timeout=60) as r:
-                dest.write_bytes(r.read())
-            return True
-        except OSError:
-            return False
+        for _ in range(4):
+            try:
+                with urllib.request.urlopen(IMG_URL.format(split=im["_split"], file=im["file_name"]), timeout=60) as r:
+                    dest.write_bytes(r.read())
+                return True
+            except OSError:
+                time.sleep(2)
+        return False
 
     print(f"Downloading {len(merged['images'])} COCO images with a person and a phone…", flush=True)
     ok = []

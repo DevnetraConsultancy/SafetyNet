@@ -128,6 +128,10 @@ export default function Detect() {
     ctx.drawImage(frame, 0, 0, shot.width, shot.height);
     ctx.drawImage(overlay, 0, 0, shot.width, shot.height);
     const blob = await new Promise<Blob | null>((r) => shot.toBlob(r, "image/jpeg", 0.82));
+    // The same picture without boxes or icons, and what the model saw in it: used only to train the next model.
+    ctx.drawImage(frame, 0, 0, shot.width, shot.height);
+    const clean = await new Promise<Blob | null>((r) => shot.toBlob(r, "image/jpeg", 0.9));
+    const boxes = (lastRef.current?.dets ?? []).map((d) => ({ label: d.label, x: d.x * scale, y: d.y * scale, w: d.w * scale, h: d.h * scale }));
     const missing = confirmed?.missing ?? [...new Set(red.flatMap((r) => r.missing))];
     const fd = new FormData();
     fd.set("meta", JSON.stringify({
@@ -135,8 +139,10 @@ export default function Detect() {
       peopleTotal: res.length, peopleRed: red.length,
       ...(confirmed && src === "camera" ? { alert: { siren: !!confirmed.siren } } : {}),
       detections: res.map((r) => ({ ...r.box, status: r.status, missing: r.missing, score: +r.score.toFixed(3) })),
+      clean: { width: shot.width, height: shot.height, boxes },
     }));
     if (blob) fd.set("screenshot", blob, "frame.jpg");
+    if (clean) fd.set("clean", clean, "clean.jpg");
     try {
       await api("/events", { method: "POST", body: fd });
       setSavedAt(Date.now());

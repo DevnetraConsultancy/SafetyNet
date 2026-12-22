@@ -22,13 +22,15 @@ interface Props {
   height: number;
   classes: string[];
   initial: Ann[];
+  /** False while the boxes are only the model's suggestions: they can then be saved without a change. */
+  checked: boolean;
   onSave: (a: Ann[]) => Promise<void>;
   onClose: () => void;
   onPrev?: () => void;
   onNext?: () => void;
 }
 
-export function Annotator({ src, width, height, classes, initial, onSave, onClose, onPrev, onNext }: Props) {
+export function Annotator({ src, width, height, classes, initial, checked, onSave, onClose, onPrev, onNext }: Props) {
   const [anns, setAnns] = useState<Ann[]>(initial);
   const [sel, setSel] = useState<number | null>(null);
   const [cls, setCls] = useState(classes[1] ?? classes[0]);
@@ -119,9 +121,9 @@ export function Annotator({ src, width, height, classes, initial, onSave, onClos
     }
   }
 
-  async function save() {
+  async function save(next?: () => void) {
     setBusy("save");
-    try { await onSave(anns); setDirty(false); setMsg("Annotations saved."); }
+    try { await onSave(anns); setDirty(false); setMsg("Annotations saved."); next?.(); }
     catch (e) { setMsg((e as Error).message); }
     finally { setBusy(""); }
   }
@@ -140,7 +142,8 @@ export function Annotator({ src, width, height, classes, initial, onSave, onClos
           <button className="btn btn--ghost btn--sm" onClick={onNext} disabled={!onNext}>Next</button>
         </div>
         <button className="btn btn--ghost btn--sm" onClick={suggest} disabled={!!busy}>{busy === "suggest" ? "Running Model…" : "Suggest Boxes"}</button>
-        <button className="btn btn--primary btn--sm" onClick={save} disabled={!!busy || !dirty}>{busy === "save" ? "Saving…" : dirty ? "Save Annotations" : "Saved"}</button>
+        <button className="btn btn--primary btn--sm" onClick={() => save()} disabled={!!busy || (checked && !dirty)}>{busy === "save" ? "Saving…" : dirty || !checked ? "Save Annotations" : "Saved"}</button>
+        <button className="btn btn--primary btn--sm" onClick={() => save(onNext)} disabled={!!busy || !onNext}>Save and Next</button>
       </div>
 
       <div className="annotator__body">

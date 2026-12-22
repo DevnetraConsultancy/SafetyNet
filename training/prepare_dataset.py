@@ -7,7 +7,6 @@ Output layout (what RF-DETR expects):
 
 Sources supported:
     - YOLO folders (images/<split>, labels/<split>) with a class-name map, e.g. Ultralytics Construction-PPE
-    - SH17 (YOLO txt files anywhere under the folder, matched to images by file name)
     - Pascal VOC folders (one .xml per image), e.g. Kaggle "Safety Helmet Detection"
     - COCO folders (an _annotations.coco.json next to the images), e.g. a SafetyNet Training Lab export
       or the COCO "cell phone" subset made by fetch_coco_phones.py
@@ -16,10 +15,11 @@ Every source class is mapped onto the SafetyNet class list below; unmapped class
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 import shutil
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import os
@@ -45,11 +45,6 @@ CONSTRUCTION_PPE_MAP = {
     0: "helmet", 1: None, 2: "vest", 3: "shoes", 4: None, 5: "person",
     6: "no_helmet", 7: None, 8: None, 9: "no_shoes", 10: None, 11: "no_vest",
 }
-
-# SH17 (sh17.yaml order): keep person, helmet, shoes, safety-vest; drop body parts and other PPE.
-SH17_MAP = {0: "person", 10: "helmet", 12: "_head", 14: "shoes", 15: "vest", 16: "vest"}  # 15 safety-suit = PPE kit / coverall, counted as "vest / PPE kit"
-# SH17 boxes every head. A head with no helmet on it becomes "no_helmet" (see derive_no_helmet), which gives the
-# model thousands of real bare-head examples from factories.
 
 # Common class names in public PPE datasets (e.g. Roboflow Universe "Construction Site Safety") -> SafetyNet class.
 # Matching is case-insensitive and ignores spaces, dashes and underscores.
@@ -83,13 +78,15 @@ class Item:
     boxes: list[tuple[str, float, float, float, float]] = field(default_factory=list)  # (class, x, y, w, h) pixels
     width: int = 0
     height: int = 0
-    group: str = "train"  # suggested split from the source
+    group: str = "any"    # "train", "valid" or "test" when the source fixes it; "holdout" = valid or test; "any" = all three
+    key: str = ""         # photos with the same key always land in the same split
+    own: bool = False     # a photo from the Training Lab
 
 
 def read_yolo(root: Path, class_map: dict[int, str | None], name: str) -> list[Item]:
     """Read a YOLO dataset: root/images/<split>/*.jpg with root/labels/<split>/*.txt."""
     items: list[Item] = []
-    for img in sorted((root / "images").rglob("*")):
+    for img in sorted((root / "images").rglob("*")):  # official "train" photos stay in train
         if img.suffix.lower() not in IMG_EXT:
             continue
         split = img.parent.name
@@ -118,29 +115,6 @@ def iou(a: tuple, b: tuple) -> float:
     inter = ix * iy
     union = aw * ah + bw * bh - inter
     return inter / union if union > 0 else 0.0
-
-
-def overlap_of(a: tuple, b: tuple) -> float:
-    """Share of box a that lies inside box b."""
-    ax, ay, aw, ah = a; bx, by, bw, bh = b
-    ix = max(0.0, min(ax + aw, bx + bw) - max(ax, bx)); iy = max(0.0, min(ay + ah, by + bh) - max(ay, by))
-    return ix * iy / (aw * ah) if aw * ah > 0 else 0.0
-
-
-def derive_no_helmet(items: list[Item]) -> int:
-    """Turn "_head" boxes into no_helmet when no helmet box covers that head; drop the rest."""
-    added = 0
-    for it in items:
-        helmets = [b[1:] for b in it.boxes if b[0] == "helmet"]
-        keep = []
-        for b in it.boxes:
-            if b[0] != "_head":
-                keep.append(b)
-            elif not any(overlap_of(h, b[1:]) > 0.3 or overlap_of(b[1:], h) > 0.3 for h in helmets):
-                keep.append(("no_helmet", *b[1:]))
-                added += 1
-        it.boxes = keep
-    return added
 
 
 def apply_people(items: list[Item], root: Path) -> None:
@@ -238,7 +212,7 @@ def read_coco(folder: Path, name: str, class_map: dict[str, str] | None = None) 
     cats = {c["id"]: c["name"] for c in ann["categories"]}
     by_img: dict[int, Item] = {}
     for im in ann["images"]:
-        by_img[im["id"]] = Item(image=folder / im["file_name"], width=im["width"], height=im["height"], group="any")
+        by_img[im["id"]] = Item(image=folder / im["file_name"], width=im["width"], height=im["height"], key=im.get("group", ""))
     for a in ann["annotations"]:
         if a.get("iscrowd"):
             continue
@@ -253,23 +227,25 @@ def read_coco(folder: Path, name: str, class_map: dict[str, str] | None = None) 
     return items
 
 
-def split(items: list[Item], valid: float, test: float, seed: int) -> dict[str, list[Item]]:
-    """Source 'train' images stay in train; 'holdout' images are split between valid and test;
-    'any' images (e.g. Lab exports) are spread over all three."""
-    rnd = random.Random(seed)
-    out = {"train": [], "valid": [], "test": []}
-    holdout = [i for i in items if i.group == "holdout"]
-    anyg = [i for i in items if i.group == "any"]
-    out["train"] += [i for i in items if i.group == "train"]
-    rnd.shuffle(holdout)
-    half = len(holdout) // 2
-    out["valid"] += holdout[:half]
-    out["test"] += holdout[half:]
-    rnd.shuffle(anyg)
-    nv, nt = int(len(anyg) * valid), int(len(anyg) * test)
-    out["valid"] += anyg[:nv]
-    out["test"] += anyg[nv:nv + nt]
-    out["train"] += anyg[nv + nt:]
+def part_of(it: Item) -> str:
+    """The split of a photo, from a hash of its key. It never changes between runs, so the test photos of one model
+    are never training photos of the next, and scores stay comparable over time."""
+    if it.group in ("train", "valid", "test"):
+        return it.group
+    # Roboflow exports hold several altered copies of one photo, named <photo>.rf.<hash>; keep the copies together.
+    key = it.key or it.image.stem.split(".rf.")[0]
+    n = int(hashlib.sha1(key.encode()).hexdigest(), 16) % 100
+    if it.group == "holdout":
+        return "valid" if n < 50 else "test"
+    return "test" if n < 10 else "valid" if n < 20 else "train"
+
+
+def split(items: list[Item], own_repeat: int) -> dict[str, list[Item]]:
+    out: dict[str, list[Item]] = {"train": [], "valid": [], "test": []}
+    for it in items:
+        out[part_of(it)].append(it)
+    # Our own factory photos are few next to the public ones, so each is seen several times per pass.
+    out["train"] += [replace(i, boxes=list(i.boxes)) for i in out["train"] if i.own for _ in range(own_repeat - 1)]
     return out
 
 
@@ -300,7 +276,7 @@ def write_coco(items: list[Item], dest: Path, max_side: int = 1280) -> None:
         else:
             fname = f"{n:06d}{it.image.suffix.lower()}"
             shutil.copy2(it.image, dest / fname)
-        images.append({"id": n, "file_name": fname, "width": it.width, "height": it.height})
+        images.append({"id": n, "file_name": fname, "width": it.width, "height": it.height, "own": it.own})
         for cls, x, y, w, h in it.boxes:
             x, y = max(0.0, x), max(0.0, y)
             w, h = min(w, it.width - x), min(h, it.height - y)
@@ -331,11 +307,15 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--construction-ppe", type=Path, help="folder with images/ and labels/")
-    ap.add_argument("--sh17", type=Path, help="SH17 folder (Kaggle mugheesahmad/sh17-dataset-for-ppe-detection)")
     ap.add_argument("--yolo", action="append", default=[],
                     help="YOLO dataset folder, class names from its data.yaml; FOLDER::name1,name2,... gives names to use if there is none (repeatable)")
     ap.add_argument("--voc", type=Path, action="append", default=[], help="Pascal VOC folder (repeatable)")
     ap.add_argument("--coco", type=Path, action="append", default=[], help="extra COCO folder (repeatable)")
+    ap.add_argument("--coco-people", type=Path, action="append", default=[],
+                    help="COCO folder whose people come partly from autolabel_people.py; photos without a person are dropped (repeatable)")
+    ap.add_argument("--own", type=Path, help="COCO folder with the checked Training Lab photos (fetch_safetynet.py)")
+    ap.add_argument("--own-repeat", type=int, default=3, help="how often each own photo is used in training")
+    ap.add_argument("--min-boxes", type=int, default=0, help="stop when a class has fewer training boxes than this")
     ap.add_argument("--coco-split-root", type=Path, action="append", default=[],
                     help="COCO dataset with train/valid/test sub-folders, e.g. a Roboflow download (repeatable)")
     ap.add_argument("--max-images", type=int, default=0, help="keep only N images (quick tests)")
@@ -346,11 +326,6 @@ def main() -> None:
     items: list[Item] = []
     if a.construction_ppe:
         items += read_yolo(a.construction_ppe, CONSTRUCTION_PPE_MAP, "Construction-PPE")
-    if a.sh17:
-        part = read_yolo_anywhere(a.sh17, SH17_MAP, "SH17")
-        print(f"  + {derive_no_helmet(part)} bare heads (no_helmet) found by comparing heads with helmets")
-        apply_people(part, a.sh17)
-        items += part
     for spec in a.yolo:
         folder, _, given = spec.partition("::")
         root = Path(folder)
@@ -369,12 +344,22 @@ def main() -> None:
         items += part
     for c in a.coco:
         items += read_coco(c, f"COCO {c.name}")
+    for c in a.coco_people:
+        part = read_coco(c, f"COCO {c.name}")
+        apply_people(part, c)
+        items += [i for i in part if any(b[0] == "person" for b in i.boxes)]
+    if a.own:
+        part = read_coco(a.own, "SafetyNet Training Lab")
+        for it in part:
+            it.own = True
+        items += part
     for root in a.coco_split_root:
         for sub in ("train", "valid", "test"):
             if (root / sub / "_annotations.coco.json").exists():
                 part = read_coco(root / sub, f"{root.name}/{sub}")
+                apply_people(part, root)
                 for it in part:
-                    it.group = "train" if sub == "train" else "holdout"
+                    it.group = sub
                 items += part
     if not items:
         raise SystemExit("No images found. Give at least one source.")
@@ -383,10 +368,13 @@ def main() -> None:
         items = items[: a.max_images]
     if a.out.exists():
         shutil.rmtree(a.out)
-    splits = split(items, valid=0.1, test=0.1, seed=a.seed)
+    splits = split(items, a.own_repeat)
     for name, part in splits.items():
         write_coco(part, a.out / name, a.max_side)
     summary(splits)
+    few = [c for c in CLASSES if sum(b[0] == c for i in splits["train"] for b in i.boxes) < a.min_boxes]
+    if few:
+        raise SystemExit(f"Too few training examples for: {', '.join(few)}. A dataset probably did not download.")
     print(f"\nDataset written to {a.out}")
 
 

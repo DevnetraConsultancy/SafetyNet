@@ -1,6 +1,6 @@
 """Add the missing "person" boxes to datasets that only box helmets, heads or vests.
 
-Some public PPE datasets (Hard Hat Workers, Safety Helmet and Reflective Jacket) box the helmet but not the
+Some public PPE datasets (Hard Hat Workers, Safety Helmet and Reflective Jacket, Open Images) box the helmet but not the
 person wearing it. Training on them as they are teaches the model that people are background, which lowers
 person accuracy. This script runs RF-DETR (pretrained on COCO, where people are boxed exhaustively) over
 each image and writes the people it finds to <folder>/_people.json. prepare_dataset.py adds those boxes,

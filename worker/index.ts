@@ -358,7 +358,7 @@ app.post("/events", requireUser, async (c) => {
   const form = await readForm(c);
   let meta: {
     source?: string; required?: unknown; missing?: unknown; peopleTotal?: number; peopleRed?: number; detections?: unknown; cameraId?: string;
-    alert?: { siren?: boolean };
+    alert?: { siren?: boolean }; clean?: { width?: unknown; height?: unknown; boxes?: unknown };
   } | null;
   try { meta = JSON.parse(String(form.get("meta") ?? "{}")); } catch { meta = null; }
   if (!meta || typeof meta !== "object") return c.json({ error: "The request could not be read." }, 400);
@@ -386,6 +386,19 @@ app.post("/events", requireUser, async (c) => {
     await c.env.BUCKET.put(imageKey, bytes, { httpMetadata: { contentType: "image/jpeg" } });
   }
 
+  // An unmarked copy for model training (the screenshot has boxes drawn on it), unless the organisation opted out.
+  let clean: { key: string; w: number; h: number; boxes: string } | null = null;
+  const plain = form.get("clean");
+  const cw = Math.round(Number(meta.clean?.width)), ch = Math.round(Number(meta.clean?.height));
+  if (plain && typeof plain !== "string" && cw > 0 && ch > 0 && !(await optedOut(c.env, c.get("user").org_id!))) {
+    const bytes = new Uint8Array(await (plain as unknown as File).arrayBuffer());
+    if (bytes.byteLength <= 5 * 1024 * 1024 && imageType(bytes) === "image/jpeg") {
+      const boxes = JSON.stringify(cleanBoxes(Array.isArray(meta.clean?.boxes) ? meta.clean.boxes.slice(0, 300) : []));
+      clean = { key: `training/${new Date().toISOString().slice(0, 10)}/${id}.jpg`, w: cw, h: ch, boxes };
+      await c.env.BUCKET.put(clean.key, bytes, { httpMetadata: { contentType: "image/jpeg" } });
+    }
+  }
+
   // A live-camera violation confirmed over 3 seconds is an alert: siren on the monitoring screen, and email if switched on.
   const isAlert = meta.source === "camera" && !!meta.alert && missing.length > 0;
   const org = c.get("user").org_id!;
@@ -394,16 +407,23 @@ app.post("/events", requireUser, async (c) => {
     : false;
   await c.env.DB.prepare(
     `INSERT INTO events (id, user_id, org_id, camera_id, department_id, source, required_ppe, missing_ppe, people_total, people_red, detections, image_key,
-       alert_siren, alert_email)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       alert_siren, alert_email, clean_key, clean_width, clean_height, suggested)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).bind(
     id, c.get("user").id, org, cam?.id ?? null, cam?.department_id ?? null, meta.source, JSON.stringify(required), JSON.stringify(missing),
     people(meta.peopleTotal), people(meta.peopleRed), detections.length > 100_000 ? "[]" : detections, imageKey,
     isAlert ? (meta.alert?.siren ? 1 : 0) : null, isAlert ? (emailOn ? "pending" : "off") : null,
+    clean?.key ?? null, clean?.w ?? null, clean?.h ?? null, clean?.boxes ?? null,
   ).run();
   if (emailOn) c.executionCtx.waitUntil(sendAlertEmail(c.env, id, new URL(c.req.url).origin));
   return c.json({ id, alert: isAlert ? { email: emailOn ? "pending" : "off" } : null }, 201);
 });
+
+/** True when the organisation asked us not to use its snapshots for training. */
+async function optedOut(env: Env, org: string) {
+  const r = await env.DB.prepare("SELECT training_opt_out AS o FROM organizations WHERE id = ?").bind(org).first<{ o: number }>();
+  return !!r?.o;
+}
 
 /** Emails a confirmed violation to the organisation's administrators and records the result on the event. */
 async function sendAlertEmail(env: Env, eventId: string, origin: string) {
@@ -660,9 +680,12 @@ app.post("/models/:id/activate", requireUser, requireMaster, async (c) => {
   const next = await c.env.DB.prepare("SELECT * FROM models WHERE id = ?").bind(id).first<ModelRow>();
   if (!next || next.status !== "ready") return c.json({ error: "Model not found or upload not finished." }, 404);
   const cur = await c.env.DB.prepare("SELECT * FROM models WHERE active = 1 LIMIT 1").first<ModelRow>();
+  // The notebook scores the model in use on the same test photos as the new one. That is the fair number to compare with.
+  const prev = (JSON.parse(next.config) as { previous?: { model_id?: string; map50_95?: number } | null }).previous;
+  const base = cur && prev?.model_id === cur.id && typeof prev.map50_95 === "number" ? prev.map50_95 : cur?.map50_95 ?? null;
   const body = await c.req.json<{ force?: boolean }>().catch(() => ({} as { force?: boolean }));
-  if (!body.force && cur && cur.id !== id && cur.map50_95 != null && (next.map50_95 == null || next.map50_95 < cur.map50_95)) {
-    return c.json({ error: `Not activated: mAP ${pct(next.map50_95)} is lower than the active model (${pct(cur.map50_95)}).` }, 409);
+  if (!body.force && cur && cur.id !== id && base != null && (next.map50_95 == null || next.map50_95 < base)) {
+    return c.json({ error: `Not activated: mAP ${pct(next.map50_95)} is lower than the active model (${pct(base)}).` }, 409);
   }
   await c.env.DB.batch([
     c.env.DB.prepare("UPDATE models SET active = 0 WHERE active = 1"),
@@ -689,6 +712,13 @@ app.delete("/models/:id", requireUser, requireMaster, async (c) => {
 
 // Same list and order as training/prepare_dataset.py CLASSES.
 const LAB_CLASSES = ["person", "helmet", "no_helmet", "vest", "no_vest", "shoes", "no_shoes", "phone"];
+
+/** Only known classes and real boxes, rounded to a tenth of a pixel. */
+function cleanBoxes(list: unknown[]) {
+  return (list as { label: string; x: number; y: number; w: number; h: number }[])
+    .filter((a) => a && LAB_CLASSES.includes(a.label) && [a.x, a.y, a.w, a.h].every(Number.isFinite) && a.w >= 1 && a.h >= 1)
+    .map((a) => ({ label: a.label, x: +a.x.toFixed(1), y: +a.y.toFixed(1), w: +a.w.toFixed(1), h: +a.h.toFixed(1) }));
+}
 
 interface LabRow { id: string; image_key: string; width: number; height: number; source: string; event_id: string | null;
   annotations: string; status: string; created_at: string; updated_at: string | null }
@@ -735,9 +765,7 @@ app.get("/lab/images/:id/file", requireUser, requireMaster, async (c) => {
 app.put("/lab/images/:id", requireUser, requireMaster, async (c) => {
   const { annotations } = await readJson<{ annotations?: { label: string; x: number; y: number; w: number; h: number }[] }>(c);
   if (!Array.isArray(annotations)) return c.json({ error: "annotations must be a list." }, 400);
-  const clean = annotations
-    .filter((a) => LAB_CLASSES.includes(a.label) && [a.x, a.y, a.w, a.h].every(Number.isFinite) && a.w >= 1 && a.h >= 1)
-    .map((a) => ({ label: a.label, x: +a.x.toFixed(1), y: +a.y.toFixed(1), w: +a.w.toFixed(1), h: +a.h.toFixed(1) }));
+  const clean = cleanBoxes(annotations);
   await c.env.DB.prepare("UPDATE lab_images SET annotations = ?, status = 'labeled', updated_at = datetime('now') WHERE id = ?")
     .bind(JSON.stringify(clean), c.req.param("id")).run();
   return c.json({ ok: true, annotations: clean });
@@ -747,7 +775,11 @@ app.delete("/lab/images/:id", requireUser, requireMaster, async (c) => {
   const r = await c.env.DB.prepare("SELECT image_key FROM lab_images WHERE id = ?").bind(c.req.param("id")).first<{ image_key: string }>();
   if (!r) return c.json({ error: "Not found." }, 404);
   await c.env.BUCKET.delete(r.image_key);
-  await c.env.DB.prepare("DELETE FROM lab_images WHERE id = ?").bind(c.req.param("id")).run();
+  // A photo from a violation is that violation's unmarked copy: once deleted here it is gone for training.
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE events SET clean_key = NULL WHERE clean_key = ?").bind(r.image_key),
+    c.env.DB.prepare("DELETE FROM lab_images WHERE id = ?").bind(c.req.param("id")),
+  ]);
   return c.json({ ok: true });
 });
 
@@ -1031,7 +1063,7 @@ app.get("/org/logo", requireUser, async (c) => {
 
 app.get("/master/orgs", requireUser, requireMaster, async (c) => {
   const { results } = await c.env.DB.prepare(
-    `SELECT o.id, o.name, o.created_at,
+    `SELECT o.id, o.name, o.created_at, o.training_opt_out,
             (SELECT COUNT(*) FROM users u WHERE u.org_id = o.id) AS users,
             (SELECT COUNT(*) FROM cameras k WHERE k.org_id = o.id) AS cameras,
             (SELECT group_concat(u.email, ', ') FROM users u WHERE u.org_id = o.id AND u.role = 'admin') AS admins
@@ -1064,18 +1096,33 @@ app.post("/master/orgs", requireUser, requireMaster, async (c) => {
   return c.json({ org: { id: orgId, name: orgName } }, 201);
 });
 
+/** Record (or withdraw) an organisation's written request not to use its snapshots for training. */
+app.put("/master/orgs/:id/training", requireUser, requireMaster, async (c) => {
+  const { opt_out } = await readJson<{ opt_out?: unknown }>(c);
+  if (typeof opt_out !== "boolean") return c.json({ error: "opt_out must be true or false." }, 400);
+  const r = await c.env.DB.prepare("UPDATE organizations SET training_opt_out = ? WHERE id = ?").bind(opt_out ? 1 : 0, c.req.param("id")).run();
+  if (!r.meta.changes) return c.json({ error: "Organisation not found." }, 404);
+  return c.json({ ok: true, training_opt_out: opt_out ? 1 : 0 });
+});
+
 // ---------- Master Administrator: training data from every organisation ----------
 
-/** Violation snapshots from all organisations, newest first, for building the next training set. */
+/** Snapshots that may be used for training: an unmarked copy exists and the organisation has not opted out. */
+const TRAINABLE = "e.clean_key IS NOT NULL AND o.id IS NOT NULL AND o.training_opt_out = 0";
+
+function trainingFilter(org: unknown, pending: boolean) {
+  const where = [TRAINABLE];
+  const args: unknown[] = [];
+  if (typeof org === "string" && org) { where.push("e.org_id = ?"); args.push(org); }
+  if (pending) where.push("e.sent_to_training = 0");
+  return { w: where.join(" AND "), args };
+}
+
+/** Unmarked violation photos from all organisations, newest first, for building the next training set. */
 app.get("/master/training", requireUser, requireMaster, async (c) => {
   const { limit, offset } = paging(c, 24, 100);
-  const where = ["e.image_key IS NOT NULL"];
-  const args: unknown[] = [];
-  const org = c.req.query("org");
-  if (org) { where.push("e.org_id = ?"); args.push(org); }
-  if (c.req.query("pending") === "1") where.push("e.sent_to_training = 0");
-  const w = where.join(" AND ");
-  const [{ results }, total, orgs] = await Promise.all([
+  const { w, args } = trainingFilter(c.req.query("org"), c.req.query("pending") === "1");
+  const [{ results }, total, orgs, unusable] = await Promise.all([
     c.env.DB.prepare(
       `SELECT e.id, e.missing_ppe, e.people_total, e.people_red, e.sent_to_training, e.created_at,
               o.name AS org_name, k.name AS camera_name, k.location AS camera_location, d.name AS department_name
@@ -1083,11 +1130,14 @@ app.get("/master/training", requireUser, requireMaster, async (c) => {
        LEFT JOIN cameras k ON k.id = e.camera_id LEFT JOIN departments d ON d.id = e.department_id
        WHERE ${w} ORDER BY e.created_at DESC LIMIT ? OFFSET ?`,
     ).bind(...args, limit, offset).all(),
-    c.env.DB.prepare(`SELECT COUNT(*) AS n FROM events e WHERE ${w}`).bind(...args).first<{ n: number }>(),
-    c.env.DB.prepare("SELECT id, name FROM organizations ORDER BY name COLLATE NOCASE").all(),
+    c.env.DB.prepare(`SELECT COUNT(*) AS n FROM events e LEFT JOIN organizations o ON o.id = e.org_id WHERE ${w}`).bind(...args).first<{ n: number }>(),
+    c.env.DB.prepare("SELECT id, name FROM organizations WHERE training_opt_out = 0 ORDER BY name COLLATE NOCASE").all(),
+    c.env.DB.prepare(`SELECT COUNT(*) AS n FROM events e LEFT JOIN organizations o ON o.id = e.org_id WHERE e.image_key IS NOT NULL AND NOT (${TRAINABLE})`)
+      .first<{ n: number }>(),
   ]);
   return c.json({
     total: total?.n ?? 0,
+    unusable: unusable?.n ?? 0,
     orgs: orgs.results,
     items: results.map((r: Record<string, unknown>) => ({
       ...r, missing_ppe: JSON.parse(String(r.missing_ppe)), image_url: `/api/master/training/${r.id}/image`,
@@ -1096,35 +1146,101 @@ app.get("/master/training", requireUser, requireMaster, async (c) => {
 });
 
 app.get("/master/training/:id/image", requireUser, requireMaster, async (c) => {
-  const r = await c.env.DB.prepare("SELECT image_key FROM events WHERE id = ?").bind(c.req.param("id")).first<{ image_key: string | null }>();
-  const obj = r?.image_key ? await c.env.BUCKET.get(r.image_key) : null;
+  const r = await c.env.DB.prepare(`SELECT e.clean_key FROM events e LEFT JOIN organizations o ON o.id = e.org_id WHERE e.id = ? AND ${TRAINABLE}`)
+    .bind(c.req.param("id")).first<{ clean_key: string }>();
+  const obj = r && (await c.env.BUCKET.get(r.clean_key));
   if (!obj) return c.json({ error: "Not found." }, 404);
   return new Response(obj.body, { headers: { "content-type": "image/jpeg", "cache-control": "private, max-age=3600" } });
 });
 
-/** Copy chosen snapshots into the Training Lab (for labelling and export to Colab). */
+/** Put snapshots into the Training Lab with the model's suggested boxes, for the Master Administrator to check.
+ *  Body: { ids: [...] } for chosen ones, or { all: true, org?: id } for everything not yet in the Lab. */
 app.post("/master/training/to-lab", requireUser, requireMaster, async (c) => {
-  const { items } = await readJson<{ items?: { id: string; width: number; height: number }[] }>(c);
-  if (!Array.isArray(items) || !items.length || items.length > 100) return c.json({ error: "Choose 1 to 100 snapshots." }, 400);
-  let added = 0;
-  for (const it of items) {
-    if (!(it.width > 0 && it.height > 0)) continue;
-    const ev = await c.env.DB.prepare("SELECT image_key, sent_to_training FROM events WHERE id = ?").bind(it.id)
-      .first<{ image_key: string | null; sent_to_training: number }>();
-    if (!ev?.image_key || ev.sent_to_training) continue;
-    const obj = await c.env.BUCKET.get(ev.image_key);
-    if (!obj) continue;
-    const labId = crypto.randomUUID();
-    const key = `lab/${labId}.jpg`;
-    await c.env.BUCKET.put(key, obj.body, { httpMetadata: { contentType: "image/jpeg" } });
-    await c.env.DB.batch([
-      c.env.DB.prepare("INSERT INTO lab_images (id, image_key, width, height, source, event_id, created_by) VALUES (?, ?, ?, ?, 'event', ?, NULL)")
-        .bind(labId, key, Math.round(it.width), Math.round(it.height), it.id),
-      c.env.DB.prepare("UPDATE events SET sent_to_training = 1 WHERE id = ?").bind(it.id),
-    ]);
-    added++;
+  const b = await readJson<{ ids?: unknown; all?: unknown; org?: unknown }>(c);
+  const ids = Array.isArray(b.ids) ? b.ids.filter((x): x is string => typeof x === "string") : [];
+  if (b.all !== true && (!ids.length || ids.length > 100)) return c.json({ error: "Choose 1 to 100 snapshots." }, 400);
+  const { w, args } = trainingFilter(b.all === true ? b.org : null, true);
+  const pick = b.all === true ? w : `${w} AND e.id IN (SELECT value FROM json_each(?))`;
+  if (b.all !== true) args.push(JSON.stringify(ids));
+  // Both statements run in one transaction, so a snapshot can never be added twice.
+  const [added] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT INTO lab_images (id, image_key, width, height, source, event_id, annotations, created_by)
+       SELECT lower(hex(randomblob(16))), e.clean_key, e.clean_width, e.clean_height, 'event', e.id, COALESCE(e.suggested, '[]'), NULL
+       FROM events e LEFT JOIN organizations o ON o.id = e.org_id WHERE ${pick}`,
+    ).bind(...args),
+    c.env.DB.prepare("UPDATE events SET sent_to_training = 1 WHERE sent_to_training = 0 AND id IN (SELECT event_id FROM lab_images WHERE event_id IS NOT NULL)"),
+  ]);
+  return c.json({ added: added.meta.changes });
+});
+
+// ---------- Google Colab access (read only, with a short-lived code) ----------
+
+const COLAB_KEY = "colab_access";
+const COLAB_HOURS = 2;
+
+/** A new code for the training notebook. It replaces the earlier one; only its hash is stored. */
+app.post("/master/colab-code", requireUser, requireMaster, async (c) => {
+  const { token, hash } = await newToken();
+  const expires = Math.floor(Date.now() / 1000) + COLAB_HOURS * 3600;
+  await setSetting(c.env.DB, COLAB_KEY, JSON.stringify({ hash, expires }));
+  return c.json({ code: token, expires, hours: COLAB_HOURS }, 201);
+});
+
+app.delete("/master/colab-code", requireUser, requireMaster, async (c) => {
+  await setSetting(c.env.DB, COLAB_KEY, null);
+  return c.json({ ok: true });
+});
+
+/** The notebook's requests. The code opens these read-only routes and nothing else. */
+async function requireColab(c: Context<AppEnv>, next: Next) {
+  const code = (c.req.header("authorization") ?? "").match(/^Bearer ([\w-]{20,100})$/)?.[1];
+  const saved = code ? await getSetting(c.env.DB, COLAB_KEY) : null;
+  const v = saved ? (JSON.parse(saved) as { hash: string; expires: number }) : null;
+  if (!code || !v || v.expires <= Date.now() / 1000 || !sameText(await tokenHash(code), v.hash)) {
+    if (!(await allowed(c.env.AUTH_LIMITER, `colab:${clientIp(c)}`))) return c.json({ error: BUSY }, 429);
+    return c.json({ error: "This access code is wrong or has expired. Create a new one in Training Lab." }, 401);
   }
-  return c.json({ added });
+  await next();
+}
+
+const EXPORTABLE = `FROM lab_images l LEFT JOIN events e ON e.id = l.event_id LEFT JOIN organizations o ON o.id = e.org_id
+  WHERE l.status = 'labeled' AND COALESCE(o.training_opt_out, 0) = 0`;
+
+/** Checked photos and their boxes, 500 at a time. No organisation, camera or worker names are sent. */
+app.get("/colab/images", requireColab, async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT l.id, l.width, l.height, l.annotations, COALESCE(e.camera_id, e.org_id) AS place, substr(e.created_at, 1, 10) AS day
+     ${EXPORTABLE} AND l.id > ? ORDER BY l.id LIMIT 500`,
+  ).bind(c.req.query("after") ?? "").all<{ id: string; width: number; height: number; annotations: string; place: string | null; day: string | null }>();
+  return c.json({
+    images: await Promise.all(results.map(async (r) => ({
+      id: r.id, width: r.width, height: r.height, annotations: JSON.parse(r.annotations),
+      // Photos of one camera on one day look alike, so the notebook keeps them on the same side of the train / test split.
+      group: r.place ? (await tokenHash(`${r.place}|${r.day}`)).slice(0, 16) : r.id,
+    }))),
+    next: results.length === 500 ? results[499].id : null,
+  });
+});
+
+app.get("/colab/images/:id/file", requireColab, async (c) => {
+  const r = await c.env.DB.prepare(`SELECT l.image_key ${EXPORTABLE} AND l.id = ?`).bind(c.req.param("id")).first<{ image_key: string }>();
+  const obj = r && (await c.env.BUCKET.get(r.image_key));
+  if (!obj) return c.json({ error: "Not found." }, 404);
+  return new Response(obj.body, { headers: { "content-type": obj.httpMetadata?.contentType ?? "image/jpeg" } });
+});
+
+/** The model in use now, so the notebook can score old and new on the same photos. */
+app.get("/colab/model", requireColab, async (c) => {
+  const r = await c.env.DB.prepare("SELECT * FROM models WHERE active = 1 AND status = 'ready' LIMIT 1").first<ModelRow>();
+  return c.json({ model: r ? { id: r.id, name: r.name, classes: (JSON.parse(r.config) as { classes: string[] }).classes } : null });
+});
+
+app.get("/colab/model/file", requireColab, async (c) => {
+  const r = await c.env.DB.prepare("SELECT id FROM models WHERE active = 1 AND status = 'ready' LIMIT 1").first<{ id: string }>();
+  const obj = r && (await c.env.BUCKET.get(`models/${r.id}/model.onnx`));
+  if (!obj) return c.json({ error: "Not found." }, 404);
+  return new Response(obj.body, { headers: { "content-type": "application/octet-stream", "content-length": String(obj.size) } });
 });
 
 app.get("/master/gmail/start", requireUser, requireMaster, async (c) => {
