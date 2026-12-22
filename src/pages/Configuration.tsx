@@ -186,8 +186,9 @@ function DeptCard({ dept, cams, editing, dragging, grip, onEdit, onDone, onTest,
       for (const r of keep) {
         const body = JSON.stringify({ name: r.name, location: r.location, mac_address: r.mac_address, stream_url: r.stream_url });
         if (r.id) {
-          const old = cams.find((c) => c.id === r.id)!;
-          const same = old.name === r.name && (old.location ?? "") === r.location && (old.mac_address ?? "") === r.mac_address && (old.stream_url ?? "") === r.stream_url;
+          // A camera added by an earlier, partly failed Save is not in cams yet.
+          const old = cams.find((c) => c.id === r.id);
+          const same = !!old && old.name === r.name && (old.location ?? "") === r.location && (old.mac_address ?? "") === r.mac_address && (old.stream_url ?? "") === r.stream_url;
           if (!same) await api(`/org/cameras/${r.id}`, { method: "PUT", body });
           ids.push(r.id);
         } else {

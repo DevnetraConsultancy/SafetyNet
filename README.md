@@ -11,7 +11,7 @@ AI-based PPE compliance monitoring. A camera feed, photo or video is checked in 
 | API | Cloudflare Worker + Hono (`worker/`) |
 | Database | Cloudflare D1 (`migrations/`) |
 | Snapshots | Cloudflare R2 |
-| Sign-in | Google Identity Services (ID token checked on the server) |
+| Sign-in | Email and password (PBKDF2), one-time password links by email |
 | Detection | In the browser (onnxruntime-web, WebGPU or WASM). RF-DETR PPE model deployed from the Training Lab; COCO-SSD person-only baseline until then |
 | Compliance rule | `shared/ppe.ts` (unit tested) |
 
@@ -19,7 +19,7 @@ AI-based PPE compliance monitoring. A camera feed, photo or video is checked in 
 
 ```bash
 npm install
-cp .dev.vars.example .dev.vars          # local secrets; DEV_LOGIN=true shows a development sign-in
+cp .dev.vars.example .dev.vars          # local secrets, including the local master password
 npm run db:migrate:local                # create local D1 tables
 npm run build && npx wrangler dev       # http://localhost:8787
 npm test
@@ -48,7 +48,8 @@ See [docs/GO-LIVE.md](docs/GO-LIVE.md).
 
 | Role | Can do |
 |---|---|
-| User | Live monitoring, own violation log |
-| Administrator | Everything a user can, plus all violations, user management, Training Lab |
+| Master Administrator | Create organisations and their first administrator, connect Gmail, Training Data, Training Lab |
+| Organisation administrator | Organisation Management, Configuration, Live Monitoring, all violations of the organisation |
+| User | Live Monitoring, own violations |
 
-Administrators are the Google accounts in `ADMIN_EMAILS` (`wrangler.jsonc`). If that list is empty, the first person to sign in becomes administrator.
+The Master Administrator is `MASTER_EMAIL` (`wrangler.jsonc`) with the Cloudflare secret `MASTER_PASSWORD`.

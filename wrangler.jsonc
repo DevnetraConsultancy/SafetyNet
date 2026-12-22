@@ -12,6 +12,11 @@
     { "binding": "DB", "database_name": "safetynet", "database_id": "706ab9c1-c9a6-496b-997d-30cb18fccbd5", "migrations_dir": "migrations" }
   ],
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "safetynet-media" }],
+  // Requests per minute per key and Cloudflare location (keys are set in worker/index.ts).
+  "ratelimits": [
+    { "name": "AUTH_LIMITER", "namespace_id": "518201", "simple": { "limit": 20, "period": 60 } },
+    { "name": "WRITE_LIMITER", "namespace_id": "518202", "simple": { "limit": 60, "period": 60 } }
+  ],
   "vars": {
     // Master Administrator (software owner). Its password is the Cloudflare secret MASTER_PASSWORD (never in this file).
     "MASTER_EMAIL": "devnetraconsultancy@gmail.com",

@@ -3,7 +3,16 @@
 /// <reference lib="webworker" />
 import * as ort from "onnxruntime-web";
 
-ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
+// The WebAssembly runtime is too big for a Cloudflare static file, so it comes from a CDN. The browser checks it
+// against this SHA-384 and refuses a changed file. After updating onnxruntime-web, update the version and the hash:
+// openssl dgst -sha384 -binary node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm | base64 -w0
+const RUNTIME_URL = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.jsep.wasm";
+const RUNTIME_HASH = "sha384-cC8lCsOPhO3o7TfuSiDBGgGLZ+OOd+0PUZdJzjQDu5dQ4HrlrSOcYc6Gk6qfYM4e";
+async function runtimeBytes(): Promise<ArrayBuffer> {
+  const res = await fetch(RUNTIME_URL, { integrity: RUNTIME_HASH, mode: "cors", credentials: "omit" });
+  if (!res.ok) throw new Error(`Detection runtime download failed (error ${res.status}).`);
+  return res.arrayBuffer();
+}
 // Leave CPU cores free for the camera, the browser and other programs.
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(2, Math.floor((navigator.hardwareConcurrency || 2) / 2))) : 1;
 
@@ -55,7 +64,8 @@ async function load(url: string, c: Cfg) {
   cfg = c;
   const S = cfg.inputSize;
   input = new Float32Array(3 * S * S);
-  const bytes = await modelBytes(url);
+  const [bytes, runtime] = await Promise.all([modelBytes(url), runtimeBytes()]);
+  ort.env.wasm.wasmBinary = runtime;
   const hasGpu = "gpu" in navigator && !!(await (navigator as unknown as { gpu: { requestAdapter(): Promise<unknown> } }).gpu.requestAdapter().catch(() => null));
   session = await ort.InferenceSession.create(bytes, {
     executionProviders: hasGpu ? ["webgpu", "wasm"] : ["wasm"],

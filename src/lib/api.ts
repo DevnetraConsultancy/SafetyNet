@@ -4,6 +4,8 @@ export class ApiError extends Error {
 
 export const NETWORK_ERROR = "Could not reach the SafetyNet server. Check your internet connection and try again.";
 
+export const SIGNED_OUT = "sn:signed-out";
+
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !(init.body instanceof FormData) && !headers.has("content-type")) headers.set("content-type", "application/json");
@@ -14,6 +16,8 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(0, NETWORK_ERROR);
   }
   const data = await res.json().catch(() => ({}));
+  // The session ended (expired, or signed out by an administrator): go back to Sign In.
+  if (res.status === 401 && !path.startsWith("/auth/")) window.dispatchEvent(new Event(SIGNED_OUT));
   if (!res.ok) throw new ApiError(res.status, (data as { error?: string }).error ?? `Request failed (${res.status}).`);
   return data as T;
 }

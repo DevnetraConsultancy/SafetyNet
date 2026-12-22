@@ -25,8 +25,9 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
 export function CopyButton({ text, label = "Copy Link" }: { text: string; label?: string }) {
   return (
     <button type="button" className="btn btn--ghost btn--sm" onClick={(e) => {
-      void navigator.clipboard.writeText(text);
-      const b = e.currentTarget; const old = b.textContent; b.textContent = "Copied"; setTimeout(() => { b.textContent = old; }, 1500);
+      const b = e.currentTarget;
+      const show = (t: string) => { b.textContent = t; setTimeout(() => { b.textContent = label; }, 1500); };
+      navigator.clipboard.writeText(text).then(() => show("Copied"), () => show("Copy Failed"));
     }}>{label}</button>
   );
 }

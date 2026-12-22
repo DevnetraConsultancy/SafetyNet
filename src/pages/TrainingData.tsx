@@ -74,7 +74,9 @@ export default function TrainingData() {
       const files: Record<string, Uint8Array> = {};
       const manifest = [];
       for (const i of chosen) {
-        const buf = new Uint8Array(await (await fetch(i.image_url, { credentials: "same-origin" })).arrayBuffer());
+        const res = await fetch(i.image_url, { credentials: "same-origin" });
+        if (!res.ok) throw new Error(`A snapshot could not be downloaded (error ${res.status}).`);
+        const buf = new Uint8Array(await res.arrayBuffer());
         const name = `images/${i.id}.jpg`;
         files[name] = buf;
         manifest.push({ file: name, organisation: i.org_name, department: i.department_name, camera: i.camera_name,

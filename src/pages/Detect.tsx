@@ -250,10 +250,13 @@ export default function Detect() {
     setError(null);
     stopAll();
     setMediaUrl(null);
+    const turn = loopRef.current;
     try {
       // Show the camera at once; detection starts as soon as the model is ready.
       const enginePromise = ensureEngine();
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1280 } }, audio: false });
+      // The page was left or Stop was pressed while the browser asked for permission: switch the camera off again.
+      if (loopRef.current !== turn) { stream.getTracks().forEach((t) => t.stop()); return; }
       streamRef.current = stream;
       setCamOn(true);
       const v = videoRef.current!;

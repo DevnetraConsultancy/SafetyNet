@@ -49,11 +49,15 @@ export async function checkPassword(password: string, stored: string | null): Pr
   return sameBytes(got, unb64(hash));
 }
 
+// Passwords every guessing tool tries first, that would otherwise pass the letters-and-numbers rule.
+const COMMON = /^(password|passw0rd|p@ssw0rd|admin|administrator|welcome|qwerty|qwertyuiop|abc|abcd|abcdef|test|user|india|safetynet|safety|letmein|changeme)[@#!._-]*\d{1,8}[@#!._-]*$|^(1q2w3e4r|1qaz2wsx|q1w2e3r4|a1b2c3d4|abcd1234|123456789?a|12345678[a-z])$/i;
+
 /** Returns an error message, or null when the password is acceptable. */
 export function passwordProblem(p: unknown): string | null {
   if (typeof p !== "string" || p.length < 8) return "Use at least 8 characters.";
   if (p.length > 128) return "Use at most 128 characters.";
   if (!/[A-Za-z]/.test(p) || !/[0-9]/.test(p)) return "Use both letters and numbers.";
+  if (COMMON.test(p)) return "This password is too easy to guess. Choose another one.";
   return null;
 }
 

@@ -9,7 +9,7 @@ interface Row {
   designation: string | null; employee_id: string | null; mobile: string | null; address: string | null;
   aadhaar_last4: string | null; created_at: string; last_login_at: string | null; devices: number;
 }
-interface Invite { emailed: boolean; link: string; emailError?: string }
+interface Invite { emailed: boolean; link?: string; emailError?: string }
 interface MailStatus { sender: string | null }
 interface InviteItem { name: string; email: string; invite: Invite }
 interface Draft {
@@ -34,6 +34,7 @@ export default function Users() {
   const [busy, setBusy] = useState(false);
   const [signingOut, setSigningOut] = useState<string | null>(null);
   const [invites, setInvites] = useState<InviteItem[]>([]);
+  const [confirmSelf, setConfirmSelf] = useState(false);
   const newCount = useRef(0);
 
   const load = useCallback(() => {
@@ -49,6 +50,7 @@ export default function Users() {
     setDrafts(withNew ? [blank(), ...list] : list);
     setError(null);
     setSigningOut(null);
+    setConfirmSelf(false);
     setEditing(true);
   }
   function addDraft() {
@@ -71,11 +73,19 @@ export default function Users() {
     setError(null);
     const keep = drafts.filter((d) => !d.remove);
     if (keep.some((d) => !d.name.trim() || (!d.id && !d.email.trim()))) return setError("Every user needs a full name and an email.");
+    const own = keep.find((d) => d.id === me?.id);
+    const steppingDown = own?.role === "user" && me?.role === "admin";
+    if (steppingDown && !confirmSelf) return setConfirmSelf(true);
+    setConfirmSelf(false);
     setBusy(true);
     const sent: InviteItem[] = [];
     try {
-      for (const d of drafts.filter((x) => x.remove && x.id)) await api(`/org/users/${d.id}`, { method: "DELETE" });
-      for (const d of keep) {
+      for (const d of drafts.filter((x) => x.remove && x.id)) {
+        await api(`/org/users/${d.id}`, { method: "DELETE" });
+        setDrafts((l) => l.filter((x) => x.key !== d.key)); // done: a second Save must not delete it again
+      }
+      // Your own row goes last: after giving up administrator access, no further change would be allowed.
+      for (const d of [...keep.filter((x) => x !== own), ...(own ? [own] : [])]) {
         const body = JSON.stringify({ name: d.name, email: d.email, designation: d.designation, employee_id: d.employee_id, mobile: d.mobile,
           aadhaar_last4: d.aadhaar, address: d.address, role: d.role });
         if (d.id) {
@@ -90,8 +100,10 @@ export default function Users() {
           sent.push({ name: d.name, email: d.email, invite: res.invite });
         }
       }
+      if (steppingDown && me) return setUser({ ...me, name: own!.name.trim(), role: "user" });
       await load();
       setEditing(false);
+      if (own && me && own.name.trim() !== me.name) setUser({ ...me, name: own.name.trim() });
     } catch (e) {
       setError((e as Error).message);
       await load();
@@ -150,6 +162,15 @@ export default function Users() {
         </div>
       )}
       {error && <div className="notice notice--error" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
+      {confirmSelf && (
+        <div className="notice" role="alert" style={{ marginBottom: 12 }}>
+          <p>You are changing your own access to User. After saving, you can no longer manage users, departments or cameras.</p>
+          <div className="row-actions" style={{ marginTop: 10 }}>
+            <button className="btn btn--stop btn--sm" onClick={save}>Give Up Administrator Access</button>
+            <button className="btn btn--ghost btn--sm" onClick={() => { setConfirmSelf(false); setDrafts((l) => l.map((x) => (x.id === me?.id ? { ...x, role: "admin" } : x))); }}>Stay Administrator</button>
+          </div>
+        </div>
+      )}
       {rows && (
         <ul className={`ulist ${editing ? "is-editing" : ""}`} aria-label="Users">
           {(editing ? drafts : rows.map(toDraft)).map((d) => {
@@ -274,8 +295,8 @@ function InviteResult({ items, onClose }: { items: InviteItem[]; onClose: () => 
         ) : (
           <div key={email} className="test-box">
             <div className="notice">The email to {email} could not be sent ({invite.emailError ?? "email not connected"}). Send this link to {name} yourself, for example on WhatsApp. It works once, for 72 hours.</div>
-            <input className="mono" readOnly value={invite.link} onFocus={(e) => e.currentTarget.select()} style={{ padding: 10, border: "1px solid var(--line)", borderRadius: 4 }} />
-            <div><CopyButton text={invite.link} /></div>
+            <input className="mono" readOnly value={invite.link ?? ""} onFocus={(e) => e.currentTarget.select()} style={{ padding: 10, border: "1px solid var(--line)", borderRadius: 4 }} />
+            <div><CopyButton text={invite.link ?? ""} /></div>
           </div>
         ))}
       </div>

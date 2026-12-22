@@ -1,9 +1,11 @@
 // Sends email through the Gmail API as the connected Google account (devnetraconsultancy@gmail.com).
-// The Master Administrator connects Gmail once; the refresh token is kept in app_settings.
+// The Master Administrator connects Gmail once; the refresh token is kept in app_settings, encrypted.
 import { b64url } from "./passwords";
+import { isSealed, seal, unseal } from "./security";
 
 export interface MailEnv {
   DB: D1Database;
+  SESSION_SECRET: string;
   GOOGLE_CLIENT_ID: string;
   GMAIL_CLIENT_SECRET?: string;
 }
@@ -30,7 +32,11 @@ export async function mailStatus(env: MailEnv) {
 }
 
 async function accessToken(env: MailEnv): Promise<string> {
-  const refresh = await getSetting(env.DB, "gmail_refresh_token");
+  const saved = await getSetting(env.DB, "gmail_refresh_token");
+  // Tokens saved before encryption was added are encrypted the first time they are used.
+  if (saved && !isSealed(saved)) await setSetting(env.DB, "gmail_refresh_token", await seal(env.SESSION_SECRET, saved));
+  const refresh = saved && (isSealed(saved) ? await unseal(env.SESSION_SECRET, saved) : saved);
+  if (saved && !refresh) throw new Error("The email connection can no longer be read. Reconnect Gmail.");
   if (!refresh || !env.GMAIL_CLIENT_SECRET) throw new Error("Email sending is not connected yet.");
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
@@ -63,7 +69,7 @@ export async function connectGmail(env: MailEnv, code: string, redirectUri: stri
   // The ID token came straight from Google's token endpoint over TLS, so its payload can be read directly.
   const payload = JSON.parse(atob(data.id_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))) as { email?: string };
   if (!payload.email) throw new Error("Google did not say which account was connected.");
-  await setSetting(env.DB, "gmail_refresh_token", data.refresh_token);
+  await setSetting(env.DB, "gmail_refresh_token", await seal(env.SESSION_SECRET, data.refresh_token));
   await setSetting(env.DB, "gmail_sender", payload.email);
   return payload.email;
 }

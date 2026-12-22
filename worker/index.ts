@@ -3,7 +3,8 @@ import { Hono, type Context, type Next } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { sign, verify } from "hono/jwt";
 import { checkPassword, hashPassword, newToken, passwordProblem, sameText, tokenHash } from "./passwords";
-import { GMAIL_SCOPES, connectGmail, linkEmail, mailStatus, sendMail, setSetting } from "./mail";
+import { GMAIL_SCOPES, connectGmail, getSetting, linkEmail, mailStatus, sendMail, setSetting } from "./mail";
+import { BadRequest, allowed, apiHeaders, clientIp, imageType, keyedHash, limitBody, readForm, readJson, sameOrigin } from "./security";
 import { violationName } from "../shared/ppe";
 
 export interface Env {
@@ -17,6 +18,9 @@ export interface Env {
   /** Google OAuth Web client, used only to connect Gmail for sending emails. */
   GOOGLE_CLIENT_ID: string;
   GMAIL_CLIENT_SECRET?: string;
+  /** Requests per minute for sign-in and password routes, and for writes (see wrangler.jsonc). */
+  AUTH_LIMITER?: RateLimit;
+  WRITE_LIMITER?: RateLimit;
 }
 
 // master = software owner (all organisations); admin = organisation administrator; user = organisation employee.
@@ -31,13 +35,24 @@ const INVITE_HOURS = 72;
 const RESET_HOURS = 1;
 const PPE_IDS = ["helmet", "vest", "shoes", "phone"];
 const SOURCES = ["camera", "image", "video"];
-const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const EMAIL_RE = /^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
+const MAX_WRONG = 5;            // wrong passwords per email from one network in 15 minutes
+const MAX_WRONG_EVERYWHERE = 50; // wrong passwords per email from all networks together in 15 minutes
+const RESETS_PER_HOUR = 3;
+const INVITES_PER_HOUR = 5;
+const ALERT_EMAILS_PER_HOUR = 60; // per organisation
+const BUSY = "Too many requests. Wait a minute and try again.";
 // A valid hash of a random value; checked when an email has no account (equal-time sign-in).
 const DUMMY_HASH = "pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
 const app = new Hono<AppEnv>().basePath("/api");
 
+app.use("*", apiHeaders);
+app.use("*", sameOrigin);
+app.use("*", limitBody);
+
 app.onError((err, c) => {
+  if (err instanceof BadRequest) return c.json({ error: err.message }, 400);
   console.error(err);
   return c.json({ error: "Something went wrong on the server." }, 500);
 });
@@ -77,16 +92,15 @@ async function startSession(c: Context<AppEnv>, userId: string) {
   const v = userId === MASTER_ID
     ? await masterVersion(c.env)
     : (await c.env.DB.prepare("SELECT session_version AS v FROM users WHERE id = ?").bind(userId).first<{ v: number }>())?.v ?? 0;
-  let sid: string | undefined;
+  const sid = crypto.randomUUID();
   if (userId !== MASTER_ID) {
     // One row per browser/device; expired rows of this user are cleaned up here.
-    sid = crypto.randomUUID();
     await c.env.DB.batch([
       c.env.DB.prepare("DELETE FROM user_sessions WHERE user_id = ? AND expires_at <= datetime('now')").bind(userId),
       c.env.DB.prepare(`INSERT INTO user_sessions (id, user_id, expires_at) VALUES (?, ?, datetime('now', '+${SESSION_DAYS} days'))`).bind(sid, userId),
     ]);
   }
-  const token = await sign(sid ? { sub: userId, v, sid, exp } : { sub: userId, v, exp }, secret(c.env), "HS256");
+  const token = await sign({ sub: userId, v, sid, exp }, secret(c.env), "HS256");
   setCookie(c, COOKIE, token, {
     httpOnly: true,
     secure: new URL(c.req.url).protocol === "https:",
@@ -106,7 +120,10 @@ async function sessionUser(c: Context<AppEnv>): Promise<SessionUser | null> {
   try {
     const payload = await verify(token, secret(c.env), "HS256");
     if (payload.sub === MASTER_ID) {
-      return c.env.MASTER_PASSWORD && payload.v === (await masterVersion(c.env)) ? masterUser(c.env) : null;
+      if (!c.env.MASTER_PASSWORD || payload.v !== (await masterVersion(c.env))) return null;
+      // The master has no user_sessions row; a signed-out session is listed in app_settings until it expires.
+      if (typeof payload.sid === "string" && (await getSetting(c.env.DB, `signed_out:${payload.sid}`))) return null;
+      return masterUser(c.env);
     }
     // Only active members of an organisation, with a session issued after their last password change.
     // Sessions issued with a device id must still exist (an administrator's Sign Out removes them).
@@ -154,16 +171,25 @@ async function passwordLink(c: Context<AppEnv>, userId: string, purpose: "invite
   const { token, hash } = await newToken();
   const hours = purpose === "invite" ? INVITE_HOURS : RESET_HOURS;
   await c.env.DB.batch([
-    // A new link replaces older unused links of the same kind.
-    c.env.DB.prepare("DELETE FROM password_tokens WHERE user_id = ? AND purpose = ? AND used_at IS NULL").bind(userId, purpose),
+    // A new link replaces older unused links of the same kind. Old rows stay for a while: they are counted by the hourly limits.
+    c.env.DB.prepare("UPDATE password_tokens SET expires_at = datetime('now') WHERE user_id = ? AND purpose = ? AND used_at IS NULL AND expires_at > datetime('now')")
+      .bind(userId, purpose),
+    c.env.DB.prepare("DELETE FROM password_tokens WHERE created_at < datetime('now', '-7 days')"),
     c.env.DB.prepare(`INSERT INTO password_tokens (token_hash, user_id, purpose, expires_at) VALUES (?, ?, ?, datetime('now', '+${hours} hours'))`)
       .bind(hash, userId, purpose),
   ]);
   return `${origin(c)}/set-password?token=${encodeURIComponent(token)}`;
 }
 
-/** Email a "set your password" link to a new user. Returns whether the email went out; the link is returned too,
- *  so an administrator can share it by hand when email is not connected. */
+/** How many links of this kind the account got in the last hour. */
+async function recentLinks(env: Env, userId: string, purpose: "invite" | "reset") {
+  const r = await env.DB.prepare("SELECT COUNT(*) AS n FROM password_tokens WHERE user_id = ? AND purpose = ? AND created_at > datetime('now', '-1 hour')")
+    .bind(userId, purpose).first<{ n: number }>();
+  return r?.n ?? 0;
+}
+
+/** Email a "set your password" link to a new user. Returns whether the email went out. The link itself is
+ *  returned only when it did not, so an administrator can share it by hand. */
 async function sendInvite(c: Context<AppEnv>, user: { id: string; email: string; name: string }, orgName: string) {
   const link = await passwordLink(c, user.id, "invite");
   const mail = linkEmail({
@@ -175,7 +201,7 @@ async function sendInvite(c: Context<AppEnv>, user: { id: string; email: string;
   });
   try {
     await sendMail(c.env, user.email, `${orgName}: your SafetyNet account`, mail.text, mail.html);
-    return { emailed: true, link };
+    return { emailed: true };
   } catch (e) {
     console.warn("invite email failed", (e as Error).message);
     return { emailed: false, link, emailError: (e as Error).message };
@@ -186,26 +212,33 @@ async function sendInvite(c: Context<AppEnv>, user: { id: string; email: string;
 
 /** Sign in with email + password. The Master Administrator signs in the same way. */
 app.post("/auth/login", async (c) => {
-  const body = await c.req.json<{ email?: string; password?: string }>().catch(() => ({} as { email?: string; password?: string }));
-  const email = (body.email ?? "").trim().toLowerCase();
-  const password = body.password ?? "";
-  if (!EMAIL_RE.test(email) || !password) return c.json({ error: "Enter your email and password." }, 400);
+  const body = await readJson<{ email?: unknown; password?: unknown }>(c);
+  const email = (clean(body.email) ?? "").toLowerCase();
+  const password = typeof body.password === "string" ? body.password : "";
+  if (!EMAIL_RE.test(email) || !password || password.length > 1024) return c.json({ error: "Enter your email and password." }, 400);
+  const ip = clientIp(c);
+  if (!(await allowed(c.env.AUTH_LIMITER, `login:${ip}`))) return c.json({ error: BUSY }, 429);
 
-  // Slow down guessing: at most 5 wrong passwords per email in 15 minutes.
-  const fails = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM login_failures WHERE email = ? AND at > datetime('now', '-15 minutes')")
-    .bind(email).first<{ n: number }>();
-  if ((fails?.n ?? 0) >= 5) return c.json({ error: "Too many wrong attempts. Wait 15 minutes, or use Forgot password." }, 429);
+  // Slow down guessing. The attempt is recorded before the password is checked, in one statement with the count,
+  // so many guesses sent at the same moment cannot slip past the limit. Counting per network means that
+  // somebody else's wrong guesses do not lock the owner out.
+  const key = `${email}|${await keyedHash(secret(c.env), ip)}`;
+  const attempt = await c.env.DB.prepare(
+    `INSERT INTO login_failures (email) SELECT ?1
+     WHERE (SELECT COUNT(*) FROM login_failures WHERE email = ?1 AND at > datetime('now', '-15 minutes')) < ${MAX_WRONG}
+       AND (SELECT COUNT(*) FROM login_failures WHERE email >= ?2 AND email < ?3 AND at > datetime('now', '-15 minutes')) < ${MAX_WRONG_EVERYWHERE}`,
+  ).bind(key, `${email}|`, `${email}}`).run();
+  if (!attempt.meta.changes) return c.json({ error: "Too many wrong attempts. Wait 15 minutes, or use Forgot password." }, 429);
 
   const fail = async () => {
-    await c.env.DB.batch([
-      c.env.DB.prepare("INSERT INTO login_failures (email) VALUES (?)").bind(email),
-      c.env.DB.prepare("DELETE FROM login_failures WHERE at < datetime('now', '-1 day')"),
-    ]);
+    await c.env.DB.prepare("DELETE FROM login_failures WHERE at < datetime('now', '-1 day')").run();
     return c.json({ error: "Email or password is incorrect." }, 401);
   };
+  const clearAttempts = () => c.env.DB.prepare("DELETE FROM login_failures WHERE email = ?").bind(key).run();
 
   if (email === masterEmail(c.env)) {
-    if (!c.env.MASTER_PASSWORD || !sameText(password, c.env.MASTER_PASSWORD)) return fail();
+    if (!c.env.MASTER_PASSWORD || !sameText(await tokenHash(password), await tokenHash(c.env.MASTER_PASSWORD))) return fail();
+    await clearAttempts();
     await startSession(c, MASTER_ID);
     return c.json({ user: masterUser(c.env) });
   }
@@ -215,25 +248,28 @@ app.post("/auth/login", async (c) => {
   // Always run the slow password check, so response time does not reveal whether an account exists.
   const good = await checkPassword(password, row?.password_hash ?? DUMMY_HASH);
   if (!row || !row.org_id || !row.password_hash || !good) return fail();
+  await clearAttempts();
   if (row.status !== "active") return c.json({ error: "Set your password first, using the link in your welcome email." }, 403);
   await c.env.DB.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?").bind(row.id).run();
   await startSession(c, row.id);
   return c.json({ user: await c.env.DB.prepare(`${USER_SQL} WHERE u.id = ?`).bind(row.id).first<SessionUser>() });
 });
 
-/** Forgot password: email a reset link. The answer is the same whether or not the account exists. */
+/** Forgot password: email a reset link. The answer, and how fast it comes, is the same whether or not the account exists. */
 app.post("/auth/forgot", async (c) => {
-  const body = await c.req.json<{ email?: string }>().catch(() => ({} as { email?: string }));
-  const email = (body.email ?? "").trim().toLowerCase();
-  const done = c.json({ ok: true, message: "If an account exists for this email, a reset link has been sent. Check your inbox and spam folder." });
-  if (!EMAIL_RE.test(email) || email === masterEmail(c.env)) return done;
-  const user = await c.env.DB.prepare("SELECT id, name, org_id FROM users WHERE email = ? AND org_id IS NOT NULL")
+  const body = await readJson<{ email?: unknown }>(c);
+  const email = (clean(body.email) ?? "").toLowerCase();
+  if (!(await allowed(c.env.AUTH_LIMITER, `forgot:${clientIp(c)}`))) return c.json({ error: BUSY }, 429);
+  if (EMAIL_RE.test(email) && email !== masterEmail(c.env)) {
+    c.executionCtx.waitUntil(sendReset(c, email).catch((e) => console.warn("reset email failed", (e as Error).message)));
+  }
+  return c.json({ ok: true, message: "If an account exists for this email, a reset link has been sent. Check your inbox and spam folder." });
+});
+
+async function sendReset(c: Context<AppEnv>, email: string) {
+  const user = await c.env.DB.prepare("SELECT id, name FROM users WHERE email = ? AND org_id IS NOT NULL")
     .bind(email).first<{ id: string; name: string }>();
-  if (!user) return done;
-  // At most 3 reset emails per account per hour.
-  const recent = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM password_tokens WHERE user_id = ? AND purpose = 'reset' AND created_at > datetime('now', '-1 hour')")
-    .bind(user.id).first<{ n: number }>();
-  if ((recent?.n ?? 0) >= 3) return done;
+  if (!user || (await recentLinks(c.env, user.id, "reset")) >= RESETS_PER_HOUR) return;
   const link = await passwordLink(c, user.id, "reset");
   const mail = linkEmail({
     heading: "Reset your SafetyNet password",
@@ -242,13 +278,8 @@ app.post("/auth/forgot", async (c) => {
     link,
     note: `This link works once and expires in ${RESET_HOURS} hour. If you did not ask for this, ignore this email; your password stays the same.`,
   });
-  try {
-    await sendMail(c.env, email, "Reset your SafetyNet password", mail.text, mail.html);
-  } catch (e) {
-    console.warn("reset email failed", (e as Error).message);
-  }
-  return done;
-});
+  await sendMail(c.env, email, "Reset your SafetyNet password", mail.text, mail.html);
+}
 
 /** Check a set-password / reset link before showing the form. */
 app.get("/auth/token", async (c) => {
@@ -263,24 +294,29 @@ app.get("/auth/token", async (c) => {
 
 /** Set a new password from a one-time link, then sign in. */
 app.post("/auth/set-password", async (c) => {
-  const body = await c.req.json<{ token?: string; password?: string }>().catch(() => ({} as { token?: string; password?: string }));
+  const body = await readJson<{ token?: unknown; password?: unknown }>(c);
+  if (!(await allowed(c.env.AUTH_LIMITER, `set:${clientIp(c)}`))) return c.json({ error: BUSY }, 429);
   const problem = passwordProblem(body.password);
   if (problem) return c.json({ error: problem }, 400);
-  const hash = await tokenHash(body.token ?? "");
+  const hash = await tokenHash(String(body.token ?? ""));
   const row = await c.env.DB.prepare(
     `SELECT t.user_id FROM password_tokens t JOIN users u ON u.id = t.user_id
      WHERE t.token_hash = ? AND t.used_at IS NULL AND t.expires_at > datetime('now') AND u.org_id IS NOT NULL`,
   ).bind(hash).first<{ user_id: string }>();
-  if (!row) return c.json({ error: "This link is invalid or has expired. Ask your administrator for a new one, or use Forgot password." }, 410);
-  const pw = await hashPassword(body.password!);
+  const gone = () => c.json({ error: "This link is invalid or has expired. Ask your administrator for a new one, or use Forgot password." }, 410);
+  if (!row) return gone();
+  const pw = await hashPassword(String(body.password));
+  // Claim the link first: of several requests sent at the same moment, only one can use it.
+  const claim = await c.env.DB.prepare("UPDATE password_tokens SET used_at = datetime('now') WHERE token_hash = ? AND used_at IS NULL").bind(hash).run();
+  if (!claim.meta.changes) return gone();
   await c.env.DB.batch([
     // New password: every older session of this account (other browsers and devices) is signed out.
     c.env.DB.prepare("UPDATE users SET password_hash = ?, status = 'active', session_version = session_version + 1, last_login_at = datetime('now') WHERE id = ?")
       .bind(pw, row.user_id),
-    c.env.DB.prepare("UPDATE password_tokens SET used_at = datetime('now') WHERE token_hash = ?").bind(hash),
     // Any other unused link for this account stops working too.
     c.env.DB.prepare("DELETE FROM password_tokens WHERE user_id = ? AND used_at IS NULL").bind(row.user_id),
-    c.env.DB.prepare("DELETE FROM login_failures WHERE email = (SELECT email FROM users WHERE id = ?)").bind(row.user_id),
+    c.env.DB.prepare(`DELETE FROM login_failures WHERE email >= (SELECT email || '|' FROM users WHERE id = ?1)
+        AND email < (SELECT email || '}' FROM users WHERE id = ?1)`).bind(row.user_id),
     c.env.DB.prepare("DELETE FROM user_sessions WHERE user_id = ?").bind(row.user_id),
   ]);
   await startSession(c, row.user_id);
@@ -292,7 +328,12 @@ app.post("/auth/logout", async (c) => {
   if (token) {
     try {
       const p = await verify(token, secret(c.env), "HS256");
-      if (typeof p.sid === "string") await c.env.DB.prepare("DELETE FROM user_sessions WHERE id = ?").bind(p.sid).run();
+      if (typeof p.sid === "string" && p.sub === MASTER_ID) {
+        await c.env.DB.prepare("DELETE FROM app_settings WHERE key LIKE 'signed_out:%' AND CAST(value AS INTEGER) < unixepoch()").run();
+        await setSetting(c.env.DB, `signed_out:${p.sid}`, String(p.exp));
+      } else if (typeof p.sid === "string") {
+        await c.env.DB.prepare("DELETE FROM user_sessions WHERE id = ?").bind(p.sid).run();
+      }
     } catch { /* already invalid */ }
   }
   deleteCookie(c, COOKIE, { path: "/" });
@@ -313,14 +354,20 @@ function eventScope(user: SessionUser, p: string): { sql: string; args: unknown[
 
 app.post("/events", requireUser, async (c) => {
   if (!c.get("user").org_id) return c.json({ error: "Violations are recorded by organisation accounts." }, 403);
-  const form = await c.req.formData();
-  const meta = JSON.parse(String(form.get("meta") ?? "{}")) as {
-    source?: string; required?: string[]; missing?: string[]; peopleTotal?: number; peopleRed?: number; detections?: unknown; cameraId?: string;
+  if (!(await allowed(c.env.WRITE_LIMITER, `event:${c.get("user").id}`))) return c.json({ error: BUSY }, 429);
+  const form = await readForm(c);
+  let meta: {
+    source?: string; required?: unknown; missing?: unknown; peopleTotal?: number; peopleRed?: number; detections?: unknown; cameraId?: string;
     alert?: { siren?: boolean };
-  };
+  } | null;
+  try { meta = JSON.parse(String(form.get("meta") ?? "{}")); } catch { meta = null; }
+  if (!meta || typeof meta !== "object") return c.json({ error: "The request could not be read." }, 400);
   if (!meta.source || !SOURCES.includes(meta.source)) return c.json({ error: "Unknown source." }, 400);
-  const required = (meta.required ?? []).filter((p) => PPE_IDS.includes(p));
-  const missing = (meta.missing ?? []).filter((p) => PPE_IDS.includes(p));
+  const items = (v: unknown) => PPE_IDS.filter((p) => Array.isArray(v) && v.includes(p));
+  const required = items(meta.required);
+  const missing = items(meta.missing);
+  const people = (v: unknown) => Math.min(1000, Math.max(0, Math.trunc(Number(v)) || 0));
+  const detections = JSON.stringify(Array.isArray(meta.detections) ? meta.detections.slice(0, 300) : []);
   const id = crypto.randomUUID();
   let imageKey: string | null = null;
   // Link the violation to the camera (and its department) chosen in the menu, if it belongs to this organisation.
@@ -333,8 +380,10 @@ app.post("/events", requireUser, async (c) => {
   if (shot && typeof shot !== "string") {
     const file = shot as unknown as File;
     if (file.size > 5 * 1024 * 1024) return c.json({ error: "Screenshot is larger than 5 MB." }, 413);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (imageType(bytes) !== "image/jpeg") return c.json({ error: "The screenshot must be a JPG image." }, 415);
     imageKey = `events/${new Date().toISOString().slice(0, 10)}/${id}.jpg`;
-    await c.env.BUCKET.put(imageKey, file.stream(), { httpMetadata: { contentType: "image/jpeg" } });
+    await c.env.BUCKET.put(imageKey, bytes, { httpMetadata: { contentType: "image/jpeg" } });
   }
 
   // A live-camera violation confirmed over 3 seconds is an alert: siren on the monitoring screen, and email if switched on.
@@ -349,8 +398,7 @@ app.post("/events", requireUser, async (c) => {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).bind(
     id, c.get("user").id, org, cam?.id ?? null, cam?.department_id ?? null, meta.source, JSON.stringify(required), JSON.stringify(missing),
-    Math.max(0, Number(meta.peopleTotal) || 0), Math.max(0, Number(meta.peopleRed) || 0),
-    JSON.stringify(meta.detections ?? []).slice(0, 50_000), imageKey,
+    people(meta.peopleTotal), people(meta.peopleRed), detections.length > 100_000 ? "[]" : detections, imageKey,
     isAlert ? (meta.alert?.siren ? 1 : 0) : null, isAlert ? (emailOn ? "pending" : "off") : null,
   ).run();
   if (emailOn) c.executionCtx.waitUntil(sendAlertEmail(c.env, id, new URL(c.req.url).origin));
@@ -370,6 +418,10 @@ async function sendAlertEmail(env: Env, eventId: string, origin: string) {
   const set = (status: string, error: string | null) =>
     env.DB.prepare("UPDATE events SET alert_email = ?, alert_email_error = ? WHERE id = ?").bind(status, error, eventId).run();
   try {
+    // A stop for runaway or abusive alerts: the violations are still logged, only the emails pause.
+    const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM events WHERE org_id = ? AND created_at > datetime('now', '-1 hour') AND alert_email IN ('pending', 'sent')")
+      .bind(e.org_id).first<{ n: number }>();
+    if ((recent?.n ?? 0) > ALERT_EMAILS_PER_HOUR) return void (await set("failed", "Hourly alert email limit reached"));
     const admins = await env.DB.prepare("SELECT email FROM users WHERE org_id = ? AND role = 'admin' AND status = 'active'").bind(e.org_id).all<{ email: string }>();
     if (!admins.results.length) return void (await set("failed", "No active administrator"));
     const items = (JSON.parse(e.missing_ppe) as string[]).map(violationName);
@@ -468,9 +520,14 @@ app.get("/events/analytics", requireUser, async (c) => {
   });
 });
 
+/** ?limit= and ?offset= as safe whole numbers. */
+function paging(c: Context<AppEnv>, normal: number, most: number) {
+  const n = (k: string) => Math.trunc(Number(c.req.query(k))) || 0;
+  return { limit: Math.min(Math.max(n("limit") || normal, 1), most), offset: Math.min(Math.max(n("offset"), 0), 10_000_000) };
+}
+
 app.get("/events", requireUser, async (c) => {
-  const limit = Math.min(Math.max(Number(c.req.query("limit")) || 10, 1), 200);
-  const offset = Math.max(Number(c.req.query("offset")) || 0, 0);
+  const { limit, offset } = paging(c, 10, 200);
   const f = eventFilter(c, "e.");
   const sql = `SELECT e.id, e.source, e.required_ppe, e.missing_ppe, e.people_total, e.people_red, e.image_key,
                       e.alert_siren, e.alert_email, e.alert_email_error,
@@ -497,11 +554,13 @@ app.get("/events", requireUser, async (c) => {
 
 /** Counters for the same filters: total violations and how many involved each PPE item. */
 app.get("/events/stats", requireUser, async (c) => {
-  const f = eventFilter(c, "");
-  const { results } = await c.env.DB.prepare(`SELECT missing_ppe FROM events WHERE ${f.sql}`).bind(...f.args).all<{ missing_ppe: string }>();
-  const byItem: Record<string, number> = {};
-  for (const r of results) for (const p of JSON.parse(r.missing_ppe) as string[]) byItem[p] = (byItem[p] ?? 0) + 1;
-  return c.json({ total: results.length, byItem });
+  const f = eventFilter(c, "e.");
+  const [total, items] = await Promise.all([
+    c.env.DB.prepare(`SELECT COUNT(*) AS n FROM events e WHERE ${f.sql}`).bind(...f.args).first<{ n: number }>(),
+    c.env.DB.prepare(`SELECT j.value AS item, COUNT(DISTINCT e.id) AS n FROM events e, json_each(e.missing_ppe) j WHERE ${f.sql} GROUP BY j.value`)
+      .bind(...f.args).all<{ item: string; n: number }>(),
+  ]);
+  return c.json({ total: total?.n ?? 0, byItem: Object.fromEntries(items.results.map((r) => [r.item, r.n])) });
 });
 
 app.get("/events/:id/image", requireUser, async (c) => {
@@ -513,28 +572,6 @@ app.get("/events/:id/image", requireUser, async (c) => {
   const obj = await c.env.BUCKET.get(row.image_key);
   if (!obj) return c.json({ error: "Not found." }, 404);
   return new Response(obj.body, { headers: { "content-type": "image/jpeg", "cache-control": "private, max-age=3600" } });
-});
-
-/** Admin: copy a violation snapshot into the Training Lab so hard cases feed the next training round. */
-app.post("/events/:id/to-lab", requireUser, requireAdmin, async (c) => {
-  const id = c.req.param("id");
-  const ev = await c.env.DB.prepare("SELECT image_key, sent_to_training FROM events WHERE id = ? AND org_id = ?")
-    .bind(id, c.get("user").org_id).first<{ image_key: string | null; sent_to_training: number }>();
-  if (!ev?.image_key) return c.json({ error: "This event has no snapshot." }, 404);
-  if (ev.sent_to_training) return c.json({ ok: true, already: true });
-  const { width, height } = await c.req.json<{ width?: number; height?: number }>().catch(() => ({} as { width?: number; height?: number }));
-  if (!width || !height) return c.json({ error: "Image size is required." }, 400);
-  const obj = await c.env.BUCKET.get(ev.image_key);
-  if (!obj) return c.json({ error: "Snapshot file is missing." }, 404);
-  const labId = crypto.randomUUID();
-  const key = `lab/${labId}.jpg`;
-  await c.env.BUCKET.put(key, obj.body, { httpMetadata: { contentType: "image/jpeg" } });
-  await c.env.DB.batch([
-    c.env.DB.prepare("INSERT INTO lab_images (id, image_key, width, height, source, event_id, created_by) VALUES (?, ?, ?, ?, 'event', ?, ?)")
-      .bind(labId, key, Math.round(width), Math.round(height), id, c.get("user").id),
-    c.env.DB.prepare("UPDATE events SET sent_to_training = 1 WHERE id = ?").bind(id),
-  ]);
-  return c.json({ ok: true, labImageId: labId });
 });
 
 // ---------- models ----------
@@ -579,9 +616,9 @@ app.get("/models", requireUser, requireMaster, async (c) => {
 
 /** Start a model upload. The browser then sends model.onnx in parts (R2 multipart upload). */
 app.post("/models", requireUser, requireMaster, async (c) => {
-  const body = await c.req.json<{ name?: string; config?: Record<string, unknown>; size?: number }>();
+  const body = await readJson<{ name?: string; config?: Record<string, unknown>; size?: number }>(c);
   const cfg = body.config;
-  if (!cfg || !Array.isArray(cfg.classes) || !Number.isInteger(cfg.inputSize)) {
+  if (!cfg || typeof cfg !== "object" || !Array.isArray(cfg.classes) || !Number.isInteger(cfg.inputSize)) {
     return c.json({ error: "config.json must contain classes and inputSize." }, 400);
   }
   const m = (cfg.metrics ?? {}) as { map50_95?: number; map50?: number };
@@ -608,7 +645,7 @@ app.put("/models/:id/parts/:n", requireUser, requireMaster, async (c) => {
 });
 
 app.post("/models/:id/complete", requireUser, requireMaster, async (c) => {
-  const { uploadId, parts } = await c.req.json<{ uploadId: string; parts: R2UploadedPart[] }>();
+  const { uploadId, parts } = await readJson<{ uploadId: string; parts: R2UploadedPart[] }>(c);
   const id = c.req.param("id");
   const upload = c.env.BUCKET.resumeMultipartUpload(`models/${id}/model.onnx`, uploadId);
   const obj = await upload.complete(parts);
@@ -666,18 +703,20 @@ app.get("/lab/images", requireUser, requireMaster, async (c) => {
 });
 
 app.post("/lab/images", requireUser, requireMaster, async (c) => {
-  const form = await c.req.formData();
+  const form = await readForm(c);
   const file = form.get("image");
   const width = Number(form.get("width")), height = Number(form.get("height"));
   if (!file || typeof file === "string") return c.json({ error: "No image received." }, 400);
   const f = file as unknown as File;
-  if (!/^image\/(jpeg|png|webp)$/.test(f.type)) return c.json({ error: "Use JPG, PNG or WebP images." }, 415);
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  const type = imageType(bytes);
+  if (!type) return c.json({ error: "Use JPG, PNG or WebP images." }, 415);
   if (f.size > 15 * 1024 * 1024) return c.json({ error: "Image is larger than 15 MB." }, 413);
   if (!width || !height) return c.json({ error: "Image size is required." }, 400);
   const id = crypto.randomUUID();
-  const ext = f.type === "image/png" ? "png" : f.type === "image/webp" ? "webp" : "jpg";
+  const ext = type === "image/png" ? "png" : type === "image/webp" ? "webp" : "jpg";
   const key = `lab/${id}.${ext}`;
-  await c.env.BUCKET.put(key, f.stream(), { httpMetadata: { contentType: f.type } });
+  await c.env.BUCKET.put(key, bytes, { httpMetadata: { contentType: type } });
   await c.env.DB.prepare("INSERT INTO lab_images (id, image_key, width, height, source, created_by) VALUES (?, ?, ?, ?, 'upload', ?)")
     .bind(id, key, Math.round(width), Math.round(height), dbUserId(c)).run();
   const row = await c.env.DB.prepare("SELECT * FROM lab_images WHERE id = ?").bind(id).first<LabRow>();
@@ -694,7 +733,7 @@ app.get("/lab/images/:id/file", requireUser, requireMaster, async (c) => {
 });
 
 app.put("/lab/images/:id", requireUser, requireMaster, async (c) => {
-  const { annotations } = await c.req.json<{ annotations?: { label: string; x: number; y: number; w: number; h: number }[] }>();
+  const { annotations } = await readJson<{ annotations?: { label: string; x: number; y: number; w: number; h: number }[] }>(c);
   if (!Array.isArray(annotations)) return c.json({ error: "annotations must be a list." }, 400);
   const clean = annotations
     .filter((a) => LAB_CLASSES.includes(a.label) && [a.x, a.y, a.w, a.h].every(Number.isFinite) && a.w >= 1 && a.h >= 1)
@@ -746,12 +785,13 @@ app.get("/org/users", requireUser, requireAdmin, async (c) => {
 });
 
 app.post("/org/users", requireUser, requireAdmin, async (c) => {
-  const f = readUserForm(await c.req.json());
+  const f = readUserForm(await readJson(c));
   if (typeof f === "string") return c.json({ error: f }, 400);
   if (f.email === masterEmail(c.env) || (await c.env.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(f.email).first())) {
     return c.json({ error: "A SafetyNet account already uses this email." }, 409);
   }
   const me = c.get("user");
+  if (!(await allowed(c.env.WRITE_LIMITER, `invite:${me.org_id}`))) return c.json({ error: BUSY }, 429);
   const id = crypto.randomUUID();
   await c.env.DB.prepare(
     `INSERT INTO users (id, org_id, email, name, role, status, designation, employee_id, mobile, address, aadhaar_last4)
@@ -762,35 +802,29 @@ app.post("/org/users", requireUser, requireAdmin, async (c) => {
   return c.json({ user, invite }, 201);
 });
 
+/** SQL: true unless this row is the organisation's last administrator who can sign in. Invited administrators do not count.
+ *  It is part of the UPDATE itself, so two administrators removing each other at the same moment cannot both succeed. */
+const NOT_LAST_ADMIN = `(role <> 'admin' OR status <> 'active' OR EXISTS (
+  SELECT 1 FROM users o WHERE o.org_id = users.org_id AND o.id <> users.id AND o.role = 'admin' AND o.status = 'active'))`;
+const LAST_ADMIN = "Every organisation needs at least one active administrator. Make someone else administrator first, and let them sign in once.";
+
 app.put("/org/users/:id", requireUser, requireAdmin, async (c) => {
   const me = c.get("user");
   const id = c.req.param("id");
   const cur = await c.env.DB.prepare("SELECT role, email, status FROM users WHERE id = ? AND org_id = ?").bind(id, me.org_id)
     .first<{ role: string; email: string; status: string }>();
   if (!cur) return c.json({ error: "User not found." }, 404);
-  const f = readUserForm(await c.req.json());
+  const f = readUserForm(await readJson(c));
   if (typeof f === "string") return c.json({ error: f }, 400);
-  if (f.email !== cur.email && (f.email === masterEmail(c.env) || (await c.env.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(f.email).first()))) {
-    return c.json({ error: "A SafetyNet account already uses this email." }, 409);
-  }
-  if (cur.role === "admin" && f.role !== "admin" && (await adminCount(c.env, me.org_id!)) <= 1) {
-    return c.json({ error: "Every organisation needs at least one administrator. Make someone else administrator first." }, 400);
-  }
-  await c.env.DB.prepare(
-    `UPDATE users SET email = ?, name = ?, role = ?, designation = ?, employee_id = ?, mobile = ?, address = ?, aadhaar_last4 = ?
-     WHERE id = ? AND org_id = ?`,
-  ).bind(f.email, f.name, f.role, f.designation, f.employee_id, f.mobile, f.address, f.aadhaar_last4, id, me.org_id).run();
-  if (f.email !== cur.email) {
-    // Links sent to the old address must not work any more.
-    await c.env.DB.prepare("DELETE FROM password_tokens WHERE user_id = ? AND used_at IS NULL").bind(id).run();
-  }
+  // The sign-in email is fixed: with a new address, an administrator could reset the password and enter as that person.
+  if (f.email !== cur.email) return c.json({ error: "The sign-in email cannot be changed. Delete this user and add them again." }, 400);
+  const done = await c.env.DB.prepare(
+    `UPDATE users SET name = ?, role = ?, designation = ?, employee_id = ?, mobile = ?, address = ?, aadhaar_last4 = ?
+     WHERE id = ? AND org_id = ? AND (? = 'admin' OR ${NOT_LAST_ADMIN})`,
+  ).bind(f.name, f.role, f.designation, f.employee_id, f.mobile, f.address, f.aadhaar_last4, id, me.org_id, f.role).run();
+  if (!done.meta.changes) return c.json({ error: LAST_ADMIN }, 400);
   return c.json({ user: await c.env.DB.prepare(`SELECT ${USER_FIELDS} FROM users WHERE id = ?`).bind(id).first() });
 });
-
-async function adminCount(env: Env, orgId: string) {
-  const r = await env.DB.prepare("SELECT COUNT(*) AS n FROM users WHERE org_id = ? AND role = 'admin'").bind(orgId).first<{ n: number }>();
-  return r?.n ?? 0;
-}
 
 app.delete("/org/users/:id", requireUser, requireAdmin, async (c) => {
   const me = c.get("user");
@@ -799,13 +833,14 @@ app.delete("/org/users/:id", requireUser, requireAdmin, async (c) => {
   const cur = await c.env.DB.prepare("SELECT role FROM users WHERE id = ? AND org_id = ?").bind(id, me.org_id).first<{ role: string }>();
   if (!cur) return c.json({ error: "User not found." }, 404);
   // Violations stay in the log for audit, so the account is closed rather than erased.
+  const done = await c.env.DB.prepare(
+    `UPDATE users SET org_id = NULL, status = 'invited', password_hash = NULL, session_version = session_version + 1, email = 'deleted-' || id || '@deleted.invalid',
+     mobile = NULL, address = NULL, aadhaar_last4 = NULL WHERE id = ? AND org_id = ? AND ${NOT_LAST_ADMIN}`,
+  ).bind(id, me.org_id).run();
+  if (!done.meta.changes) return c.json({ error: LAST_ADMIN }, 400);
   await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM password_tokens WHERE user_id = ?").bind(id),
     c.env.DB.prepare("DELETE FROM user_sessions WHERE user_id = ?").bind(id),
-    c.env.DB.prepare(
-      `UPDATE users SET org_id = NULL, status = 'invited', password_hash = NULL, session_version = session_version + 1, email = 'deleted-' || id || '@deleted.invalid',
-       mobile = NULL, address = NULL, aadhaar_last4 = NULL WHERE id = ?`,
-    ).bind(id),
   ]);
   return c.json({ ok: true });
 });
@@ -833,6 +868,9 @@ app.post("/org/users/:id/invite", requireUser, requireAdmin, async (c) => {
   if (!u) return c.json({ error: "User not found." }, 404);
   // An administrator must never receive a link that sets an active user's password; active users use Forgot password.
   if (u.status !== "invited") return c.json({ error: "This user has already set a password. They can use Forgot password." }, 400);
+  if ((await recentLinks(c.env, u.id, "invite")) >= INVITES_PER_HOUR) {
+    return c.json({ error: "This user was sent several links in the last hour. Try again later." }, 429);
+  }
   return c.json({ invite: await sendInvite(c, u, me.org_name ?? "Your organisation") });
 });
 
@@ -852,7 +890,7 @@ app.get("/org/config", requireUser, requireAdmin, async (c) => {
 
 /** Email Alerts switch for the organisation (off by default). */
 app.put("/org/alerts", requireUser, requireAdmin, async (c) => {
-  const on = !!(await c.req.json<{ email?: boolean }>()).email;
+  const on = !!(await readJson<{ email?: boolean }>(c)).email;
   await c.env.DB.prepare("UPDATE organizations SET email_alerts = ? WHERE id = ?").bind(on ? 1 : 0, c.get("user").org_id).run();
   return c.json({ email_alerts: on });
 });
@@ -867,7 +905,7 @@ app.get("/org/structure", requireUser, async (c) => {
 });
 
 app.post("/org/departments", requireUser, requireAdmin, async (c) => {
-  const name = clean((await c.req.json<{ name?: string }>()).name, 80);
+  const name = clean((await readJson<{ name?: string }>(c)).name, 80);
   if (!name) return c.json({ error: "Enter a department name." }, 400);
   const org = c.get("user").org_id;
   if (await c.env.DB.prepare("SELECT 1 FROM departments WHERE org_id = ? AND name = ? COLLATE NOCASE").bind(org, name).first()) {
@@ -879,7 +917,7 @@ app.post("/org/departments", requireUser, requireAdmin, async (c) => {
 });
 
 app.put("/org/departments/:id", requireUser, requireAdmin, async (c) => {
-  const name = clean((await c.req.json<{ name?: string }>()).name, 80);
+  const name = clean((await readJson<{ name?: string }>(c)).name, 80);
   if (!name) return c.json({ error: "Enter a department name." }, 400);
   const r = await c.env.DB.prepare("UPDATE departments SET name = ? WHERE id = ? AND org_id = ?").bind(name, c.req.param("id"), c.get("user").org_id).run();
   if (!r.meta.changes) return c.json({ error: "Department not found." }, 404);
@@ -912,7 +950,7 @@ app.post("/org/departments/:id/cameras", requireUser, requireAdmin, async (c) =>
   if (!(await c.env.DB.prepare("SELECT 1 FROM departments WHERE id = ? AND org_id = ?").bind(dep, org).first())) {
     return c.json({ error: "Department not found." }, 404);
   }
-  const f = readCamera(await c.req.json());
+  const f = readCamera(await readJson(c));
   if (typeof f === "string") return c.json({ error: f }, 400);
   const id = crypto.randomUUID();
   await c.env.DB.prepare("INSERT INTO cameras (id, org_id, department_id, name, location, mac_address, stream_url, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM cameras WHERE department_id = ?))")
@@ -921,7 +959,7 @@ app.post("/org/departments/:id/cameras", requireUser, requireAdmin, async (c) =>
 });
 
 app.put("/org/cameras/:id", requireUser, requireAdmin, async (c) => {
-  const f = readCamera(await c.req.json());
+  const f = readCamera(await readJson(c));
   if (typeof f === "string") return c.json({ error: f }, 400);
   const r = await c.env.DB.prepare("UPDATE cameras SET name = ?, location = ?, mac_address = ?, stream_url = ? WHERE id = ? AND org_id = ?")
     .bind(f.name, f.location, f.mac_address, f.stream_url, c.req.param("id"), c.get("user").org_id).run();
@@ -936,7 +974,7 @@ app.delete("/org/cameras/:id", requireUser, requireAdmin, async (c) => {
 
 /** Save a new display order. Body: { departments: [ids] } or { cameras: [ids] } (all ids of one list, in order). */
 app.put("/org/order", requireUser, requireAdmin, async (c) => {
-  const b = await c.req.json<{ departments?: unknown; cameras?: unknown }>();
+  const b = await readJson<{ departments?: unknown; cameras?: unknown }>(c);
   const table = Array.isArray(b.departments) ? "departments" : Array.isArray(b.cameras) ? "cameras" : null;
   const ids = (table === "departments" ? b.departments : b.cameras) as unknown[];
   if (!table || ids.length > 500 || !ids.every((x) => typeof x === "string")) return c.json({ error: "Invalid order." }, 400);
@@ -950,20 +988,19 @@ app.put("/org/order", requireUser, requireAdmin, async (c) => {
 
 // ---------- organisation admin: organisation name and logo ----------
 
-const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
 const logoKey = (org: string) => `org-logos/${org}`;
 
 app.put("/org/profile", requireUser, requireAdmin, async (c) => {
-  const name = clean((await c.req.json<{ name?: string }>()).name, 120);
+  const name = clean((await readJson<{ name?: string }>(c)).name, 120);
   if (!name) return c.json({ error: "Enter the organisation name." }, 400);
   await c.env.DB.prepare("UPDATE organizations SET name = ? WHERE id = ?").bind(name, c.get("user").org_id).run();
   return c.json({ ok: true, name });
 });
 
 app.put("/org/logo", requireUser, requireAdmin, async (c) => {
-  const type = (c.req.header("content-type") ?? "").split(";")[0].trim();
-  if (!LOGO_TYPES.includes(type)) return c.json({ error: "Upload a PNG, JPG or WebP image." }, 400);
   const body = await c.req.arrayBuffer();
+  const type = imageType(new Uint8Array(body));
+  if (!type) return c.json({ error: "Upload a PNG, JPG or WebP image." }, 400);
   if (!body.byteLength || body.byteLength > 1024 * 1024) return c.json({ error: "The logo must be smaller than 1 MB." }, 400);
   const org = c.get("user").org_id as string;
   await c.env.BUCKET.put(logoKey(org), body, { httpMetadata: { contentType: type } });
@@ -987,7 +1024,6 @@ app.get("/org/logo", requireUser, async (c) => {
   return new Response(obj.body, { headers: {
     "content-type": obj.httpMetadata?.contentType ?? "image/png",
     "cache-control": "private, max-age=31536000, immutable",
-    "x-content-type-options": "nosniff",
   } });
 });
 
@@ -1006,7 +1042,7 @@ app.get("/master/orgs", requireUser, requireMaster, async (c) => {
 
 /** Create an organisation and its first administrator, with the email and password the master chose. */
 app.post("/master/orgs", requireUser, requireMaster, async (c) => {
-  const b = await c.req.json<Record<string, unknown>>();
+  const b = await readJson<Record<string, unknown>>(c);
   const orgName = clean(b.org_name, 120);
   const name = clean(b.admin_name, 100);
   const email = (clean(b.admin_email, 200) ?? "").toLowerCase();
@@ -1032,8 +1068,7 @@ app.post("/master/orgs", requireUser, requireMaster, async (c) => {
 
 /** Violation snapshots from all organisations, newest first, for building the next training set. */
 app.get("/master/training", requireUser, requireMaster, async (c) => {
-  const limit = Math.min(Math.max(Number(c.req.query("limit")) || 24, 1), 100);
-  const offset = Math.max(Number(c.req.query("offset")) || 0, 0);
+  const { limit, offset } = paging(c, 24, 100);
   const where = ["e.image_key IS NOT NULL"];
   const args: unknown[] = [];
   const org = c.req.query("org");
@@ -1069,7 +1104,7 @@ app.get("/master/training/:id/image", requireUser, requireMaster, async (c) => {
 
 /** Copy chosen snapshots into the Training Lab (for labelling and export to Colab). */
 app.post("/master/training/to-lab", requireUser, requireMaster, async (c) => {
-  const { items } = await c.req.json<{ items?: { id: string; width: number; height: number }[] }>();
+  const { items } = await readJson<{ items?: { id: string; width: number; height: number }[] }>(c);
   if (!Array.isArray(items) || !items.length || items.length > 100) return c.json({ error: "Choose 1 to 100 snapshots." }, 400);
   let added = 0;
   for (const it of items) {

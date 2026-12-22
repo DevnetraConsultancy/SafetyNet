@@ -46,8 +46,12 @@ export default function Organisations() {
   }
 
   async function disconnect() {
-    await api("/master/gmail/disconnect", { method: "POST" }).catch(() => {});
     setMailMsg(null);
+    try {
+      await api("/master/gmail/disconnect", { method: "POST" });
+    } catch (e) {
+      setMailMsg({ ok: false, text: (e as Error).message });
+    }
     load();
   }
 
