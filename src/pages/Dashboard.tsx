@@ -53,7 +53,6 @@ export default function Dashboard() {
           <h1>Dashboard</h1>
           <p className="dash-head__date">Today, <span className="num">{d ? fmtDay(d.date) : "…"}</span> <span className="muted">(updates every minute)</span></p>
         </div>
-        <Link className="tool-btn" to="/app/events">Open Violation Log</Link>
       </div>
       {error && <div className="notice notice--error" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
 
