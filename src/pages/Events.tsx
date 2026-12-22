@@ -4,7 +4,7 @@ import { PPE_ITEMS, violationName } from "../../shared/ppe";
 import { PpeSign } from "../components/PpeSign";
 import { ClockPicker } from "../components/ClockPicker";
 import { api, type EventRow } from "../lib/api";
-import { cameraLabel, useStructure } from "../lib/structure";
+import { cameraLabel, uploadedLabel, useStructure } from "../lib/structure";
 import { ITEM_NAMES } from "../lib/analytics";
 
 interface Stats { total: number; byItem: Record<string, number> }
@@ -22,21 +22,12 @@ const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), 
 const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const PAGE_SIZES = [10, 25, 50];
 
-function useClock() {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(t);
-  }, []);
-  return now;
-}
 
 export default function Events() {
   const [params, setParams] = useSearchParams();
   const structure = useStructure(true);
   const deptId = params.get("department");
   const dept = structure?.departments.find((d) => d.id === deptId) ?? null;
-  const now = useClock();
 
   // Day being viewed (?day=YYYY-MM-DD), today by default.
   const dayParam = params.get("day");
@@ -106,10 +97,6 @@ export default function Events() {
       <div className="vlog-head">
         <div>
           <h1>Violation Log: <span className="vlog-head__dept">{title}</span></h1>
-          <div className="vlog-head__meta num">
-            <span><b>Date</b> {fmtDate(day)}</span>
-            <span><b>Time</b> {fmtTime(now)}</span>
-          </div>
         </div>
       </div>
 
@@ -172,7 +159,7 @@ export default function Events() {
           <table className="data-table">
             <thead>
               <tr>
-                <th>Snapshot</th><th>Timestamp</th><th>Missing PPE</th><th>Non-compliant</th><th>Camera</th><th>Alert</th><th>Source</th>
+                <th>Snapshot</th><th>Timestamp</th><th>Missing PPE</th><th>Non-compliant</th><th>Camera</th><th>Alert</th>
               </tr>
             </thead>
             <tbody>
@@ -191,11 +178,11 @@ export default function Events() {
                     </td>
                     <td className="num">{e.people_red} of {e.people_total}</td>
                     <td>
-                      {e.camera_name ? cameraLabel({ id: "", department_id: "", name: e.camera_name, location: e.camera_location }) : <span className="muted">—</span>}
+                      {e.camera_name ? cameraLabel({ id: "", department_id: "", name: e.camera_name, location: e.camera_location }) : e.source === "camera" ? <span className="muted">—</span> : null}
+                      {e.source !== "camera" && <div className="upload-note">{uploadedLabel(e.source)}</div>}
                       {!deptId && e.department_name && <div className="muted" style={{ fontSize: 13 }}>{e.department_name}</div>}
                     </td>
                     <td><AlertCell e={e} /></td>
-                    <td style={{ textTransform: "capitalize" }}>{e.source}</td>
                   </tr>
                 );
               })}

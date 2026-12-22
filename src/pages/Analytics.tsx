@@ -6,7 +6,7 @@ import { BarChart, Donut, ItemBars } from "../components/Charts";
 import { PeriodPicker } from "../components/PeriodPicker";
 import { api, type EventRow } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { cameraLabel, useStructure } from "../lib/structure";
+import { cameraLabel, uploadedLabel, useStructure } from "../lib/structure";
 import { reportFileName } from "../lib/reportName";
 import { buildReport, istStamp, ITEM_NAMES, todayIst, type AnalyticsData, type Period } from "../lib/analytics";
 
@@ -172,7 +172,8 @@ export default function Analytics() {
                           <td><div className="missing-list">{e.missing_ppe.map((m) => <span key={m} title={violationName(m)}><PpeSign id={m} size={28} tone="stop" /></span>)}</div></td>
                           <td className="num">{e.people_red} of {e.people_total}</td>
                           <td>
-                            {e.camera_name ? cameraLabel({ id: "", department_id: "", name: e.camera_name, location: e.camera_location }) : <span className="muted">—</span>}
+                            {e.camera_name ? cameraLabel({ id: "", department_id: "", name: e.camera_name, location: e.camera_location }) : e.source === "camera" ? <span className="muted">—</span> : null}
+                      {e.source !== "camera" && <div className="upload-note">{uploadedLabel(e.source)}</div>}
                             {!deptId && e.department_name && <div className="muted" style={{ fontSize: 13 }}>{e.department_name}</div>}
                           </td>
                         </tr>

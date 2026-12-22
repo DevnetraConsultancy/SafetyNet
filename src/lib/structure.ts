@@ -27,3 +27,8 @@ export function useStructure(enabled = true): Structure | null {
 }
 
 export const cameraLabel = (c: Camera) => (c.location ? `${c.name} (${c.location})` : c.name);
+
+/** Shown in place of a camera for a violation found in an uploaded photo or video. */
+export function uploadedLabel(source: string): string {
+  return source === "video" ? "Uploaded Video" : source === "image" ? "Uploaded Photo" : "Uploaded";
+}

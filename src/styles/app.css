@@ -870,3 +870,6 @@ tr.is-removed td { background: #FBF3F3; }
 /* Keep header buttons clear of the watermark corner. */
 .topbar { padding-right: max(clamp(20px, 5vw, 64px), 78px); }
 @media (max-width: 900px) { .sidebar { padding-right: 66px; } }
+.lm-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.lm-meta .page-context { margin-top: 0; }
+.upload-note { display: inline-block; margin-top: 2px; padding: 1px 7px; border-radius: 3px; background: #EFEFEA; color: var(--steel); font: 600 12px/1.4 var(--font-display); }

@@ -1,3 +1,4 @@
+import { uploadedLabel } from "./structure";
 // Builds the Analytics PDF report in the browser. Numbers come from the same buildReport() as the page.
 import { jsPDF } from "jspdf";
 import { violationName } from "../../shared/ppe";
@@ -246,7 +247,8 @@ export async function makeReportPdf({ report, data, department, departmentId, or
       const miss = doc.splitTextToSize(e.missing_ppe.map(violationName).join(", "), 58) as string[];
       miss.forEach((l, i) => text(l, M + 56, y + 6 + i * 4, 8.5, "normal", RED));
       text(`${e.people_red} of ${e.people_total}`, M + 118, y + 6, 9, "normal", INK);
-      const cam = e.camera_name ? (e.camera_location ? `${e.camera_name} (${e.camera_location})` : e.camera_name) : "—";
+      const named = e.camera_name ? (e.camera_location ? `${e.camera_name} (${e.camera_location})` : e.camera_name) : "";
+      const cam = e.source === "camera" ? named || "—" : [named, uploadedLabel(e.source)].filter(Boolean).join(", ");
       (doc.splitTextToSize(cam, 40) as string[]).slice(0, 2).forEach((l, i) => text(l, M + 142, y + 6 + i * 4, 8.5, "normal", INK));
       y += 20;
       doc.setDrawColor(...LINE);

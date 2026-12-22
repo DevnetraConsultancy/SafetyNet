@@ -6,9 +6,9 @@ function memory() {
   return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
 }
 /** Feeds checks every 250 ms from t0 for ms milliseconds; returns the alerts raised. */
-function run(g: AlertGate, t0: number, ms: number, f: (t: number) => { missing: string[]; red: number }) {
+function run(g: AlertGate, t0: number, ms: number, f: (t: number) => { missing: string[]; red: number }, step = 250) {
   const out: { t: number; missing: string[]; red: number }[] = [];
-  for (let t = t0; t < t0 + ms; t += 250) {
+  for (let t = t0; t < t0 + ms; t += step) {
     const a = g.add({ t, ...f(t) });
     if (a) out.push({ t, ...a });
   }
@@ -54,5 +54,22 @@ describe("alert rules", () => {
     expect(run(new AlertGate("cam", store), 0, 4000, () => ({ missing: ["phone"], red: 1 })).length).toBe(1);
     expect(run(new AlertGate("cam", store), 60_000, 4000, () => ({ missing: ["phone"], red: 1 })).length).toBe(0);
     expect(run(new AlertGate("other-cam", store), 60_000, 4000, () => ({ missing: ["phone"], red: 1 })).length).toBe(1);
+  });
+
+  it("works on a slow computer that checks only every 2.5 seconds", () => {
+    const g = new AlertGate("slow", memory());
+    // missing in one check only: no alert
+    expect(run(g, 0, 20_000, (t) => (t === 5000 ? { missing: ["helmet"], red: 1 } : { missing: [], red: 0 }), 2500)).toEqual([]);
+    // missing for good: one alert once three checks cover 3 seconds
+    const a = run(new AlertGate("slow2", memory()), 0, 20_000, () => ({ missing: ["helmet"], red: 1 }), 2500);
+    expect(a.length).toBe(1);
+    expect(a[0].t).toBe(5000);
+  });
+
+  it("a long pause (camera stopped) starts a fresh window", () => {
+    const g = new AlertGate("pause", memory());
+    expect(g.add({ t: 0, missing: ["helmet"], red: 1 })).toBeNull();
+    expect(g.add({ t: 10_000, missing: ["helmet"], red: 1 })).toBeNull();
+    expect(g.add({ t: 11_000, missing: ["helmet"], red: 1 })).toBeNull();
   });
 });

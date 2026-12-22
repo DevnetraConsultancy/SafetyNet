@@ -244,9 +244,10 @@ export default function Detect() {
         busy = performance.now() - t0;
       }
       if (video.ended) break;
-      // Rest at least as long as the last check took (the processor or graphics card is never busy more than
-      // half the time), and never more than a few checks per second. PPE does not change faster than that.
-      await new Promise((r) => setTimeout(r, Math.max(MIN_GAP_MS, busy)));
+      // A short rest after each check keeps the page and the computer responsive. It used to be as long as the
+      // check itself, which doubled the wait on a slow computer; a quarter is enough. Never more than a few
+      // checks per second: PPE does not change faster than that.
+      await new Promise((r) => setTimeout(r, Math.max(MIN_GAP_MS, busy * 0.25)));
     }
     if (loopRef.current === id) setRunning(false);
   }, [analyse, saveEvent]);
@@ -343,18 +344,15 @@ export default function Detect() {
     <>
       <div className="page-head">
         <div>
-          <div className="lm-title">
-            <h1>Live Monitoring</h1>
+          <h1>Live Monitoring</h1>
+          <div className="lm-meta">
+            {cam && <div className="page-context">{dept?.name ?? "Department"} › {cameraLabel(cam)}</div>}
             <button className={`siren-btn ${muted ? "is-muted" : ""}`} aria-pressed={!muted} title={muted ? "The siren is muted" : "The siren sounds on a confirmed violation"}
               onClick={() => { const m = !muted; setMuted(m); setMutedState(m); if (!m) unlockAudio(); }}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" />{muted ? <path d="M16 9l5 6M21 9l-5 6" /> : <path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" />}</svg>
               {muted ? "Siren Muted" : "Siren On"}
             </button>
           </div>
-          {cam && <div className="page-context">{dept?.name ?? "Department"} › {cameraLabel(cam)}</div>}
-          <p>{cam
-            ? `Violations found here are logged under ${cameraLabel(cam)}. Set the required PPE, then start this device's camera or upload a photo or video.`
-            : "Set the required PPE for this work area, then start a camera or upload a photo or video."}</p>
         </div>
       </div>
 
@@ -495,10 +493,9 @@ export default function Detect() {
                 ))}
               </ul>
             )}
-            {eng.engine && (
+            {eng.engine && !eng.engine.ppeAware && (
               <p className="engine-line">
-                Model: {eng.engine.name}{eng.engine.backend ? ` · running on the ${eng.engine.backend === "webgpu" ? "graphics card" : "processor"}` : ""}.
-                {!eng.engine.ppeAware && " This baseline detects persons only; PPE status shows amber until the trained PPE model is deployed."}
+                This baseline detects persons only; PPE status shows amber until the trained PPE model is deployed.
               </p>
             )}
             {eng.status === "error" && <p className="engine-line" style={{ color: "var(--stop)" }}>{eng.error}</p>}
