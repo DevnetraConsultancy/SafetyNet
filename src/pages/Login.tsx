@@ -28,7 +28,7 @@ export default function Login() {
   const [busy, setBusy] = useState(false);
   const [email, setEmail] = useState("");
 
-  if (user) return <Navigate to={user.role === "master" ? "/app" : "/app/dashboard"} replace />;
+  if (user) return <Navigate to="/app" replace />;
 
   async function signIn(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -38,7 +38,7 @@ export default function Login() {
     try {
       const r = await api<{ user: User }>("/auth/login", { method: "POST", body: JSON.stringify({ email, password: f.get("password") }) });
       setUser(r.user);
-      nav(r.user.role === "master" ? "/app" : "/app/dashboard");
+      nav("/app");
     } catch (err) {
       setError((err as Error).message);
     } finally {
