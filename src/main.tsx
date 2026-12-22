@@ -1,6 +1,6 @@
 import { StrictMode, lazy as reactLazy, Suspense, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Route, Routes, Navigate } from "react-router-dom";
+import { BrowserRouter, Route, Routes, Navigate, useLocation } from "react-router-dom";
 import "@fontsource/barlow/400.css";
 import "@fontsource/barlow/500.css";
 import "@fontsource/barlow-semi-condensed/600.css";
@@ -38,11 +38,16 @@ const Configuration = lazy(() => import("./pages/Configuration"));
 const Organisations = lazy(() => import("./pages/Organisations"));
 const TrainingData = lazy(() => import("./pages/TrainingData"));
 
+/** C-DAC watermark, top right of every page except the home page. */
+function CdacMark() {
+  return useLocation().pathname === "/" ? null : <img className="cdac-mark" src="/logos/cdac.png" alt="" aria-hidden="true" />;
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <AuthProvider>
-      <img className="cdac-mark" src="/logos/cdac.png" alt="" aria-hidden="true" />
       <BrowserRouter>
+        <CdacMark />
         <Suspense fallback={null}>
           <Routes>
             <Route path="/" element={<Landing />} />
