@@ -48,10 +48,11 @@ export default function Configuration() {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [testing, setTesting] = useState<Cam | null>(null);
+  const [emailAlerts, setEmailAlerts] = useState<boolean | null>(null);
 
   const load = useCallback(() => {
-    return api<{ departments: Dept[]; cameras: Cam[] }>("/org/config")
-      .then((r) => { setDeps(r.departments); setCams(r.cameras); structureChanged(); })
+    return api<{ departments: Dept[]; cameras: Cam[]; email_alerts: boolean }>("/org/config")
+      .then((r) => { setDeps(r.departments); setCams(r.cameras); setEmailAlerts(r.email_alerts); structureChanged(); })
       .catch((e: Error) => setError(e.message));
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -79,6 +80,24 @@ export default function Configuration() {
         <button className="btn btn--primary" onClick={() => setAdding(true)}>Add Department</button>
       </div>
       {error && <div className="notice notice--error" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
+
+      {emailAlerts !== null && (
+        <div className="alert-setting">
+          <div>
+            <b>Email Alerts</b>
+            <span>Email the organisation's administrators each time a violation is confirmed on a live camera. The siren on Live Monitoring works either way.</span>
+          </div>
+          <button role="switch" aria-checked={emailAlerts} aria-label="Email Alerts" className={`switch ${emailAlerts ? "is-on" : ""}`}
+            onClick={async () => {
+              const next = !emailAlerts;
+              setEmailAlerts(next);
+              try { await api("/org/alerts", { method: "PUT", body: JSON.stringify({ email: next }) }); }
+              catch (e) { setEmailAlerts(!next); setError((e as Error).message); }
+            }}>
+            <i aria-hidden="true" /><span>{emailAlerts ? "On" : "Off"}</span>
+          </button>
+        </div>
+      )}
 
       {deps && deps.length === 0 && (
         <div className="panel empty">

@@ -4,6 +4,7 @@ import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { sign, verify } from "hono/jwt";
 import { checkPassword, hashPassword, newToken, passwordProblem, sameText, tokenHash } from "./passwords";
 import { GMAIL_SCOPES, connectGmail, linkEmail, mailStatus, sendMail, setSetting } from "./mail";
+import { violationName } from "../shared/ppe";
 
 export interface Env {
   DB: D1Database;
@@ -315,6 +316,7 @@ app.post("/events", requireUser, async (c) => {
   const form = await c.req.formData();
   const meta = JSON.parse(String(form.get("meta") ?? "{}")) as {
     source?: string; required?: string[]; missing?: string[]; peopleTotal?: number; peopleRed?: number; detections?: unknown; cameraId?: string;
+    alert?: { siren?: boolean };
   };
   if (!meta.source || !SOURCES.includes(meta.source)) return c.json({ error: "Unknown source." }, 400);
   const required = (meta.required ?? []).filter((p) => PPE_IDS.includes(p));
@@ -335,16 +337,59 @@ app.post("/events", requireUser, async (c) => {
     await c.env.BUCKET.put(imageKey, file.stream(), { httpMetadata: { contentType: "image/jpeg" } });
   }
 
+  // A live-camera violation confirmed over 3 seconds is an alert: siren on the monitoring screen, and email if switched on.
+  const isAlert = meta.source === "camera" && !!meta.alert && missing.length > 0;
+  const org = c.get("user").org_id!;
+  const emailOn = isAlert
+    ? !!(await c.env.DB.prepare("SELECT email_alerts FROM organizations WHERE id = ?").bind(org).first<{ email_alerts: number }>())?.email_alerts
+    : false;
   await c.env.DB.prepare(
-    `INSERT INTO events (id, user_id, org_id, camera_id, department_id, source, required_ppe, missing_ppe, people_total, people_red, detections, image_key)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO events (id, user_id, org_id, camera_id, department_id, source, required_ppe, missing_ppe, people_total, people_red, detections, image_key,
+       alert_siren, alert_email)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).bind(
-    id, c.get("user").id, c.get("user").org_id, cam?.id ?? null, cam?.department_id ?? null, meta.source, JSON.stringify(required), JSON.stringify(missing),
+    id, c.get("user").id, org, cam?.id ?? null, cam?.department_id ?? null, meta.source, JSON.stringify(required), JSON.stringify(missing),
     Math.max(0, Number(meta.peopleTotal) || 0), Math.max(0, Number(meta.peopleRed) || 0),
     JSON.stringify(meta.detections ?? []).slice(0, 50_000), imageKey,
+    isAlert ? (meta.alert?.siren ? 1 : 0) : null, isAlert ? (emailOn ? "pending" : "off") : null,
   ).run();
-  return c.json({ id }, 201);
+  if (emailOn) c.executionCtx.waitUntil(sendAlertEmail(c.env, id, new URL(c.req.url).origin));
+  return c.json({ id, alert: isAlert ? { email: emailOn ? "pending" : "off" } : null }, 201);
 });
+
+/** Emails a confirmed violation to the organisation's administrators and records the result on the event. */
+async function sendAlertEmail(env: Env, eventId: string, origin: string) {
+  const e = await env.DB.prepare(
+    `SELECT e.org_id, e.missing_ppe, e.people_red, e.people_total, e.created_at, e.department_id,
+            k.name AS camera_name, k.location AS camera_location, d.name AS department_name, o.name AS org_name
+     FROM events e LEFT JOIN cameras k ON k.id = e.camera_id LEFT JOIN departments d ON d.id = e.department_id
+     JOIN organizations o ON o.id = e.org_id WHERE e.id = ?`,
+  ).bind(eventId).first<{ org_id: string; missing_ppe: string; people_red: number; people_total: number; created_at: string; department_id: string | null;
+    camera_name: string | null; camera_location: string | null; department_name: string | null; org_name: string }>();
+  if (!e) return;
+  const set = (status: string, error: string | null) =>
+    env.DB.prepare("UPDATE events SET alert_email = ?, alert_email_error = ? WHERE id = ?").bind(status, error, eventId).run();
+  try {
+    const admins = await env.DB.prepare("SELECT email FROM users WHERE org_id = ? AND role = 'admin' AND status = 'active'").bind(e.org_id).all<{ email: string }>();
+    if (!admins.results.length) return void (await set("failed", "No active administrator"));
+    const items = (JSON.parse(e.missing_ppe) as string[]).map(violationName);
+    const t = new Date(new Date(e.created_at.replace(" ", "T") + "Z").getTime() + 330 * 60_000);
+    const p = (n: number) => String(n).padStart(2, "0");
+    const when = `${p(t.getUTCDate())}-${p(t.getUTCMonth() + 1)}-${t.getUTCFullYear()} ${p(t.getUTCHours())}:${p(t.getUTCMinutes())} IST`;
+    const where = [e.department_name, e.camera_name && (e.camera_location ? `${e.camera_name} (${e.camera_location})` : e.camera_name)].filter(Boolean).join(", ") || "Live Monitoring";
+    const mail = linkEmail({
+      heading: `Violation Alert: ${items.join(", ")}`,
+      intro: `${e.people_red} of ${e.people_total} workers in view were non-compliant for at least 3 seconds at ${where}, ${when}.`,
+      button: "Open Violation Log",
+      link: `${origin}/app/events${e.department_id ? `?department=${e.department_id}` : ""}`,
+      note: `You receive this because Email Alerts are on for ${e.org_name}. An administrator can switch them off in Configuration.`,
+    });
+    for (const a of admins.results) await sendMail(env, a.email, `SafetyNet Alert: ${items.join(", ")} at ${where}`, mail.text, mail.html);
+    await set("sent", null);
+  } catch (err) {
+    await set("failed", String((err as Error).message ?? err).slice(0, 300));
+  }
+}
 
 const TS_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/; // UTC, same format as created_at
 
@@ -428,6 +473,7 @@ app.get("/events", requireUser, async (c) => {
   const offset = Math.max(Number(c.req.query("offset")) || 0, 0);
   const f = eventFilter(c, "e.");
   const sql = `SELECT e.id, e.source, e.required_ppe, e.missing_ppe, e.people_total, e.people_red, e.image_key,
+                      e.alert_siren, e.alert_email, e.alert_email_error,
                       e.reviewed, e.sent_to_training, e.created_at, u.name AS user_name, u.email AS user_email,
                       k.name AS camera_name, k.location AS camera_location, d.name AS department_name
                FROM events e JOIN users u ON u.id = e.user_id
@@ -800,7 +846,15 @@ app.get("/org/config", requireUser, requireAdmin, async (c) => {
   const cams = await c.env.DB.prepare(
     "SELECT id, department_id, name, location, mac_address, stream_url, created_at FROM cameras WHERE org_id = ? ORDER BY sort_order, created_at",
   ).bind(org).all();
-  return c.json({ departments: deps.results, cameras: cams.results });
+  const org2 = await c.env.DB.prepare("SELECT email_alerts FROM organizations WHERE id = ?").bind(org).first<{ email_alerts: number }>();
+  return c.json({ departments: deps.results, cameras: cams.results, email_alerts: !!org2?.email_alerts });
+});
+
+/** Email Alerts switch for the organisation (off by default). */
+app.put("/org/alerts", requireUser, requireAdmin, async (c) => {
+  const on = !!(await c.req.json<{ email?: boolean }>()).email;
+  await c.env.DB.prepare("UPDATE organizations SET email_alerts = ? WHERE id = ?").bind(on ? 1 : 0, c.get("user").org_id).run();
+  return c.json({ email_alerts: on });
 });
 
 /** Departments and cameras for the menu tree (every member of the organisation). */

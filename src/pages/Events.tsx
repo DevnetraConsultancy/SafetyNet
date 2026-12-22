@@ -171,7 +171,7 @@ export default function Events() {
           <table className="data-table">
             <thead>
               <tr>
-                <th>Snapshot</th><th>Timestamp</th><th>Missing PPE</th><th>Non-compliant</th><th>Camera</th><th>Source</th>
+                <th>Snapshot</th><th>Timestamp</th><th>Missing PPE</th><th>Non-compliant</th><th>Camera</th><th>Alert</th><th>Source</th>
               </tr>
             </thead>
             <tbody>
@@ -193,6 +193,7 @@ export default function Events() {
                       {e.camera_name ? cameraLabel({ id: "", department_id: "", name: e.camera_name, location: e.camera_location }) : <span className="muted">—</span>}
                       {!deptId && e.department_name && <div className="muted" style={{ fontSize: 13 }}>{e.department_name}</div>}
                     </td>
+                    <td><AlertCell e={e} /></td>
                     <td style={{ textTransform: "capitalize" }}>{e.source}</td>
                   </tr>
                 );
@@ -262,6 +263,18 @@ function SearchPanel({ onApply, onCancel }: { onApply: (r: { from: Date; to: Dat
       </div>
       <p className="field__hint" style={{ gridColumn: "1 / -1" }}>Any time window within the last 24 hours, in 24-hour time. Snapshots of every violation in the window are listed below.</p>
       {err && <div className="notice notice--error" style={{ gridColumn: "1 / -1" }}>{err}</div>}
+    </div>
+  );
+}
+
+/** What the alert did: siren on the monitoring screen and the email to administrators. */
+function AlertCell({ e }: { e: EventRow }) {
+  if (e.alert_siren == null && e.alert_email == null) return <span className="muted" title="No alert: uploaded media or recorded before alerts">—</span>;
+  const mail = { sent: ["Email Sent", "pill--ok"], failed: ["Email Failed", "pill--fail"], pending: ["Email Sending", "pill--wait"], off: ["Email Off", ""] }[e.alert_email ?? "off"];
+  return (
+    <div className="pill-stack">
+      <span className={`pill ${e.alert_siren ? "pill--amber" : ""}`}>{e.alert_siren ? "Siren Sounded" : "Siren Muted"}</span>
+      <span className={`pill ${mail[1]}`} title={e.alert_email === "failed" ? e.alert_email_error ?? "" : undefined}>{mail[0]}</span>
     </div>
   );
 }

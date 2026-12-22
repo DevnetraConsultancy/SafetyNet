@@ -30,6 +30,9 @@ export interface EventRow {
   people_total: number;
   people_red: number;
   image_url: string | null;
+  alert_siren?: number | null;
+  alert_email?: "off" | "pending" | "sent" | "failed" | null;
+  alert_email_error?: string | null;
   reviewed: number;
   sent_to_training: number;
   created_at: string;

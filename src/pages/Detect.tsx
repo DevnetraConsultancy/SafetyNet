@@ -6,15 +6,17 @@ import { IconCamera, IconImage, IconVideo } from "../components/Icons";
 import { getEngine, onLoadProgress, type Engine, type Frame, type LoadProgress } from "../lib/detector";
 import { COLORS, drawResults, setIconReadyHandler, workerAt, type Worker } from "../lib/draw";
 import { api } from "../lib/api";
+import { AlertGate } from "../lib/alertRules";
+import { isMuted, setMuted, soundAlert, unlockAudio } from "../lib/siren";
 import { useSearchParams } from "react-router-dom";
 import { cameraLabel, useStructure } from "../lib/structure";
 
 type Source = "camera" | "image" | "video";
 type EngineState = { status: "idle" | "loading" | "ready" | "error"; engine?: Engine; error?: string };
 
-const SAVE_GAP_MS = 15_000;
 // Shortest pause between two checks of a live video: about 4 checks a second on a computer, 2 on a phone.
-const MIN_GAP_MS = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 500 : 250; // at most one saved red event per 15 s while a camera or video runs
+// A violation is logged only when confirmed over 3 seconds (see lib/alertRules.ts).
+const MIN_GAP_MS = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 500 : 250;
 const STORE_KEY = "sn.requiredPpe";
 
 function loadRequired(): PpeId[] {
@@ -61,13 +63,15 @@ export default function Detect() {
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
+  const [alertAt, setAlertAt] = useState<number | null>(null);
+  const [muted, setMutedState] = useState(isMuted);
+  const gateRef = useRef<AlertGate | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const loopRef = useRef(0);
-  const lastSaveRef = useRef(0);
   const selBoxRef = useRef<Box | null>(null);       // follows the selected worker from frame to frame
   const lastRef = useRef<{ dets: Detection[]; frame: Frame; ppeAware: boolean } | null>(null);
   const workersRef = useRef<Worker[]>([]);
@@ -99,6 +103,7 @@ export default function Detect() {
 
   const stopAll = useCallback(() => {
     loopRef.current++;
+    gateRef.current?.reset();
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     setCamOn(false);
@@ -111,9 +116,9 @@ export default function Detect() {
   useEffect(() => { void ensureEngine().catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Save a red moment: screenshot (frame + boxes) and details go to the event log. */
-  const saveEvent = useCallback(async (frame: Frame, res: Worker[], src: Source) => {
+  const saveEvent = useCallback(async (frame: Frame, res: Worker[], src: Source, confirmed?: { missing: string[]; siren?: boolean }) => {
     const red = res.filter((r) => r.status === "missing");
-    if (!red.length || !canvasRef.current) return;
+    if ((!red.length && !confirmed) || !canvasRef.current) return;
     const overlay = canvasRef.current;
     const shot = document.createElement("canvas");
     const scale = Math.min(1, 1280 / overlay.width);
@@ -123,11 +128,12 @@ export default function Detect() {
     ctx.drawImage(frame, 0, 0, shot.width, shot.height);
     ctx.drawImage(overlay, 0, 0, shot.width, shot.height);
     const blob = await new Promise<Blob | null>((r) => shot.toBlob(r, "image/jpeg", 0.82));
-    const missing = [...new Set(red.flatMap((r) => r.missing))];
+    const missing = confirmed?.missing ?? [...new Set(red.flatMap((r) => r.missing))];
     const fd = new FormData();
     fd.set("meta", JSON.stringify({
       source: src, required: requiredRef.current, missing, cameraId: cameraRef.current,
       peopleTotal: res.length, peopleRed: red.length,
+      ...(confirmed && src === "camera" ? { alert: { siren: !!confirmed.siren } } : {}),
       detections: res.map((r) => ({ ...r.box, status: r.status, missing: r.missing, score: +r.score.toFixed(3) })),
     }));
     if (blob) fd.set("screenshot", blob, "frame.jpg");
@@ -216,9 +222,15 @@ export default function Detect() {
         const t0 = performance.now();
         try {
           const res = await analyse(engine, video, video.videoWidth, video.videoHeight);
-          if (res.some((r) => r.status === "missing") && Date.now() - lastSaveRef.current > SAVE_GAP_MS) {
-            lastSaveRef.current = Date.now();
-            void saveEvent(video, res, src);
+          // One confirmed violation = one log entry, and for a live camera one siren (and email, if switched on).
+          const key = src === "camera" ? `camera:${cameraRef.current ?? "device"}` : "video";
+          if (!gateRef.current || gateRef.current.key !== key) gateRef.current = new AlertGate(key);
+          const red = res.filter((r) => r.status === "missing");
+          const hit = gateRef.current.add({ t: Date.now(), missing: [...new Set(red.flatMap((r) => r.missing))], red: red.length });
+          if (hit) {
+            const siren = src === "camera" ? soundAlert() : false;
+            if (src === "camera") setAlertAt(Date.now());
+            void saveEvent(video, res, src, { missing: hit.missing, siren });
           }
         } catch (e) {
           console.warn("Frame skipped:", e);
@@ -234,6 +246,7 @@ export default function Detect() {
   }, [analyse, saveEvent]);
 
   async function startCamera() {
+    unlockAudio();
     setError(null);
     stopAll();
     setMediaUrl(null);
@@ -283,7 +296,7 @@ export default function Detect() {
     try {
       const engine = await ensureEngine();
       await videoRef.current!.play();
-      lastSaveRef.current = 0;
+      gateRef.current?.reset();
       void runVideoLoop(engine, "video");
     } catch (e) {
       setError((e as Error).message);
@@ -321,7 +334,14 @@ export default function Detect() {
     <>
       <div className="page-head">
         <div>
-          <h1>Live Monitoring</h1>
+          <div className="lm-title">
+            <h1>Live Monitoring</h1>
+            <button className={`siren-btn ${muted ? "is-muted" : ""}`} aria-pressed={!muted} title={muted ? "The siren is muted" : "The siren sounds on a confirmed violation"}
+              onClick={() => { const m = !muted; setMuted(m); setMutedState(m); if (!m) unlockAudio(); }}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" />{muted ? <path d="M16 9l5 6M21 9l-5 6" /> : <path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" />}</svg>
+              {muted ? "Siren Muted" : "Siren On"}
+            </button>
+          </div>
           {cam && <div className="page-context">{dept?.name ?? "Department"} › {cameraLabel(cam)}</div>}
           <p>{cam
             ? `Violations found here are logged under ${cameraLabel(cam)}. Set the required PPE, then start this device's camera or upload a photo or video.`
@@ -345,7 +365,8 @@ export default function Detect() {
                   <span className="pill num">{results.length} {results.length === 1 ? "worker" : "workers"} · PPE not assessed</span>
                 ))}
                 {eng.status === "ready" && hasMedia && results.length === 0 && <span className="pill">No Workers in View</span>}
-                {savedAt && Date.now() - savedAt < 4000 && <span className="pill pill--amber">Violation Logged</span>}
+                {alertAt && Date.now() - alertAt < 4000 ? <span className="pill pill--stop">Alert Raised</span>
+                  : savedAt && Date.now() - savedAt < 4000 && <span className="pill pill--amber">Violation Logged</span>}
               </div>
             )}
 

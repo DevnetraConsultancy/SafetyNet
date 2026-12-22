@@ -791,3 +791,21 @@ tr.is-removed td { background: #FBF3F3; }
 .pdfview iframe { flex: 1; border: 0; width: min(1000px, 100%); margin: 0 auto; background: #fff; }
 @media (max-width: 1180px) { .an-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 800px) { .an-grid { grid-template-columns: 1fr; } .an-pdf { margin-left: 0; } }
+
+/* Alerts */
+.lm-title { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.siren-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--ink); background: var(--ink); color: var(--yellow); font: 600 14px var(--font-display); cursor: pointer; }
+.siren-btn.is-muted { background: #fff; color: var(--steel); border-color: var(--line); }
+.siren-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.siren-btn:focus-visible { outline: 2px solid var(--ink); box-shadow: 0 0 0 4px var(--yellow); }
+.alert-setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; background: var(--panel, #fff); border: 1px solid var(--line); border-radius: var(--r-md); padding: 14px 18px; margin-bottom: 16px; }
+.alert-setting b { display: block; font: 700 17px var(--font-display); }
+.alert-setting span { color: var(--steel); font-size: 14px; }
+.switch { flex: none; display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; cursor: pointer; font: 600 14px var(--font-display); color: var(--steel); padding: 4px; }
+.switch i { width: 44px; height: 24px; border-radius: 12px; background: #D6D6CF; position: relative; transition: background .15s; }
+.switch i::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+.switch.is-on i { background: var(--ink); }
+.switch.is-on i::after { transform: translateX(20px); background: var(--yellow); }
+.switch.is-on span { color: var(--ink); }
+.switch:focus-visible { outline: 2px solid var(--ink); box-shadow: 0 0 0 4px var(--yellow); border-radius: 14px; }
+.pill--fail { background: #FBEAEA; color: #D2232A; }
