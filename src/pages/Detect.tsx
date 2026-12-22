@@ -39,6 +39,8 @@ function helmetColour(frame: Frame, b: Box) {
   return classifyHelmetColor(ctx.getImageData(0, 0, n, n).data);
 }
 
+const DET_NAMES: Record<string, string> = { helmet: "Helmet", vest: "Hi-Vis Vest", shoes: "Footwear", phone: "Mobile Phone" };
+
 export default function Detect() {
   // Camera chosen in the menu tree: violations are logged under this camera and its department.
   const [params, setParams] = useSearchParams();
@@ -434,18 +436,20 @@ export default function Detect() {
 
         <aside>
           <section className="panel">
-            <h2>Required PPE</h2>
-            <p className="panel__hint">A worker who fails any selected check is flagged non-compliant. Helmet colour is read for every helmet.</p>
+            <h2>Detections</h2>
             <div className="gear-list">
               {PPE_ITEMS.map((p) => {
                 const can = supported(p.id);
                 const on = required.includes(p.id) && can;
                 return (
-                  <label key={p.id} className={`gear-toggle${can ? "" : " is-unavailable"}`}>
-                    <input type="checkbox" checked={on} disabled={!can} onChange={() => toggle(p.id)} />
-                    <PpeSign id={p.id} size={36} tone={on ? "default" : "muted"} />
-                    <span className="gear-toggle__text">{p.label}{!can && <small>Needs a model trained with this class</small>}</span>
-                  </label>
+                  <button key={p.id} type="button" className={`det-btn${on ? " is-on" : ""}${can ? "" : " is-unavailable"}`} aria-pressed={on} disabled={!can}
+                    onClick={() => toggle(p.id)} title={can ? `${on ? "Turn off" : "Turn on"} the ${DET_NAMES[p.id]} check` : "Needs a model trained with this class"}>
+                    <PpeSign id={p.id} size={34} tone={on ? "default" : "muted"} />
+                    <span className="det-btn__text">
+                      {DET_NAMES[p.id]}
+                      {can ? <em className="det-btn__state">{on ? "On" : "Off"}</em> : <small>Needs a model trained with this class</small>}
+                    </span>
+                  </button>
                 );
               })}
             </div>
