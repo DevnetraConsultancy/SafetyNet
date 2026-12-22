@@ -361,6 +361,68 @@ function eventFilter(c: Context<AppEnv>, p: string) {
   return { sql: where.join(" AND "), args };
 }
 
+// ---------- analytics (India Standard Time, UTC+05:30, no daylight saving) ----------
+
+const IST_MIN = 330;
+const pad2 = (n: number) => String(n).padStart(2, "0");
+/** Local IST midnight of y-m-d as a UTC timestamp string, in the created_at format. */
+function istToUtc(y: number, m: number, d: number) {
+  const t = new Date(Date.UTC(y, m - 1, d) - IST_MIN * 60_000);
+  return t.toISOString().slice(0, 19).replace("T", " ");
+}
+
+/**
+ * Counts for one day, month or year (IST) of the visible violations, optionally for one department.
+ * days: violations per IST date over a wider window (the month, plus the week for a day; the year for a year),
+ * items: violations missing each PPE item (one violation can miss several items), hours: violations per IST hour.
+ */
+app.get("/events/analytics", requireUser, async (c) => {
+  const period = c.req.query("period");
+  const m = (c.req.query("date") ?? "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m || !["day", "month", "year"].includes(period ?? "")) return c.json({ error: "Choose a day, month or year." }, 400);
+  const y = +m[1], mo = +m[2], d = +m[3];
+  if (y < 2000 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) return c.json({ error: "Invalid date." }, 400);
+
+  let from: string, to: string, wideFrom: string, wideTo: string;
+  if (period === "day") {
+    from = istToUtc(y, mo, d); to = istToUtc(y, mo, d + 1);
+    const weekday = (new Date(Date.UTC(y, mo - 1, d)).getUTCDay() + 6) % 7; // Monday = 0
+    const wkStart = istToUtc(y, mo, d - weekday), wkEnd = istToUtc(y, mo, d - weekday + 7);
+    const moStart = istToUtc(y, mo, 1), moEnd = istToUtc(y, mo + 1, 1);
+    wideFrom = wkStart < moStart ? wkStart : moStart;
+    wideTo = wkEnd > moEnd ? wkEnd : moEnd;
+  } else if (period === "month") {
+    from = wideFrom = istToUtc(y, mo, 1); to = wideTo = istToUtc(y, mo + 1, 1);
+  } else {
+    from = wideFrom = istToUtc(y, 1, 1); to = wideTo = istToUtc(y + 1, 1, 1);
+  }
+
+  const sc = eventScope(c.get("user"), "e.");
+  const where = [sc.sql];
+  const args: unknown[] = [...sc.args];
+  const dept = c.req.query("department");
+  if (dept) { where.push("e.department_id = ?"); args.push(dept); }
+  const w = where.join(" AND ");
+  const local = `'+${IST_MIN} minutes'`;
+
+  const [days, items, hours] = await Promise.all([
+    c.env.DB.prepare(`SELECT date(e.created_at, ${local}) AS d, COUNT(*) AS n FROM events e
+        WHERE ${w} AND e.created_at >= ? AND e.created_at < ? GROUP BY d ORDER BY d`).bind(...args, wideFrom, wideTo).all<{ d: string; n: number }>(),
+    c.env.DB.prepare(`SELECT j.value AS item, COUNT(DISTINCT e.id) AS n FROM events e, json_each(e.missing_ppe) j
+        WHERE ${w} AND e.created_at >= ? AND e.created_at < ? GROUP BY j.value`).bind(...args, from, to).all<{ item: string; n: number }>(),
+    c.env.DB.prepare(`SELECT CAST(strftime('%H', e.created_at, ${local}) AS INTEGER) AS h, COUNT(*) AS n FROM events e
+        WHERE ${w} AND e.created_at >= ? AND e.created_at < ? GROUP BY h`).bind(...args, from, to).all<{ h: number; n: number }>(),
+  ]);
+  const hourCounts = Array.from({ length: 24 }, () => 0);
+  for (const r of hours.results) hourCounts[r.h] = r.n;
+  return c.json({
+    period, date: `${y}-${pad2(mo)}-${pad2(d)}`, range: { from, to },
+    days: days.results,
+    items: Object.fromEntries(items.results.map((r) => [r.item, r.n])),
+    hours: hourCounts,
+  });
+});
+
 app.get("/events", requireUser, async (c) => {
   const limit = Math.min(Math.max(Number(c.req.query("limit")) || 10, 1), 200);
   const offset = Math.max(Number(c.req.query("offset")) || 0, 0);

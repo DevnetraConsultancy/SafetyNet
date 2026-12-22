@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { PPE_ITEMS, violationName } from "../../shared/ppe";
 import { PpeSign } from "../components/PpeSign";
-import { Modal } from "../components/Modal";
 import { ClockPicker } from "../components/ClockPicker";
 import { api, type EventRow } from "../lib/api";
 import { cameraLabel, useStructure } from "../lib/structure";
@@ -49,7 +48,6 @@ export default function Events() {
   // Search: a From / To window inside the last 24 hours. When set, it replaces the day.
   const [searchOpen, setSearchOpen] = useState(false);
   const [range, setRange] = useState<{ from: Date; to: Date } | null>(null);
-  const [analysisOpen, setAnalysisOpen] = useState(false);
 
   const [pageSize, setPageSize] = useState(10);
   const [page, setPage] = useState(0);
@@ -135,10 +133,10 @@ export default function Events() {
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M20 20l-4.2-4.2" /></svg>
           Search
         </button>
-        <button className="tool-btn" onClick={() => setAnalysisOpen(true)}>
+        <Link className="tool-btn" to={`/app/events/analytics?${new URLSearchParams({ ...(deptId ? { department: deptId } : {}), period: "day", date: dayKey(day) })}`}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>
-          Analysis
-        </button>
+          Analytics
+        </Link>
         <div className="day-nav">
           <button className="tool-btn" onClick={() => goDay(addDays(day, -1))} aria-label="Previous Day">‹ Prev</button>
           {/* Shows DD-MM-YYYY; the invisible native date input on top opens the calendar. */}
@@ -219,14 +217,6 @@ export default function Events() {
         </div>
       </div>
 
-      {analysisOpen && (
-        <Modal title="Analysis" onClose={() => setAnalysisOpen(false)}>
-          <div className="empty" style={{ padding: 24 }}>
-            <strong>Coming Soon</strong>
-            Violation analysis for {title} will appear here.
-          </div>
-        </Modal>
-      )}
     </>
   );
 }

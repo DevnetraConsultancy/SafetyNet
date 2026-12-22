@@ -30,6 +30,7 @@ function lazy<T extends ComponentType<object>>(load: () => Promise<{ default: T 
 
 const Detect = lazy(() => import("./pages/Detect"));
 const Events = lazy(() => import("./pages/Events"));
+const Analytics = lazy(() => import("./pages/Analytics"));
 const Users = lazy(() => import("./pages/Users"));
 const Lab = lazy(() => import("./pages/Lab"));
 const Configuration = lazy(() => import("./pages/Configuration"));
@@ -50,6 +51,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/app" element={<Shell />}>
               <Route index element={<OrgOnly><Detect /></OrgOnly>} />
               <Route path="events" element={<OrgOnly><Events /></OrgOnly>} />
+              <Route path="events/analytics" element={<OrgOnly><Analytics /></OrgOnly>} />
               <Route path="organisation" element={<AdminOnly><Users /></AdminOnly>} />
               <Route path="users" element={<Navigate to="/app/organisation" replace />} />
               <Route path="configuration" element={<AdminOnly><Configuration /></AdminOnly>} />
