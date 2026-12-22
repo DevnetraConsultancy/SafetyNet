@@ -40,6 +40,7 @@ const TrainingData = lazy(() => import("./pages/TrainingData"));
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <AuthProvider>
+      <img className="cdac-mark" src="/logos/cdac.png" alt="" aria-hidden="true" />
       <BrowserRouter>
         <Suspense fallback={null}>
           <Routes>

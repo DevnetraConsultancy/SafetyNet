@@ -863,3 +863,10 @@ tr.is-removed td { background: #FBF3F3; }
 @media (max-width: 900px) { .shell { grid-template-columns: minmax(0, 1fr); } }
 .data-table { position: relative; }
 @media (max-width: 640px) { .org-head h1 { font-size: 28px; } .org-head__logo { width: 56px; height: 56px; border-radius: 10px; } .org-head__text { min-width: 0; } }
+
+/* C-DAC watermark, top right of every page. The logo is white; "difference" shows it dark on light pages and light on dark ones. */
+.cdac-mark { position: fixed; top: 10px; right: 14px; z-index: 50; width: 46px; height: auto; opacity: .38; mix-blend-mode: difference; pointer-events: none; user-select: none; }
+@media print { .cdac-mark { display: none; } }
+/* Keep header buttons clear of the watermark corner. */
+.topbar { padding-right: max(clamp(20px, 5vw, 64px), 78px); }
+@media (max-width: 900px) { .sidebar { padding-right: 66px; } }

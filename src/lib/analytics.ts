@@ -22,7 +22,7 @@ export const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** Card and chart names for the four PPE checks. */
-export const ITEM_NAMES: Record<PpeId, string> = { helmet: "Safety Helmet", vest: "Hi-Vis Vest / PPE Kit", shoes: "Safety Footwear", phone: "Mobile Phone Use" };
+export const ITEM_NAMES: Record<PpeId, string> = { helmet: "Safety Helmet", vest: "Hi-Vis Vest", shoes: "Safety Footwear", phone: "Mobile Phone Use" };
 export const ITEM_SHORT: Record<PpeId, string> = { helmet: "Helmet", vest: "Vest", shoes: "Footwear", phone: "Mobile" };
 
 const parts = (date: string) => { const [y, m, d] = date.split("-").map(Number); return { y, m, d }; };

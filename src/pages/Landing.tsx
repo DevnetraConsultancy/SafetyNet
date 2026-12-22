@@ -60,7 +60,7 @@ export default function Landing() {
       <section className="gearband">
         <div>
           <h2>Four Automated Safety Checks</h2>
-          <p>Safety helmet (with helmet colour), hi-vis vest or PPE kit, safety footwear and mobile phone use, with a live worker count. The detection model is trained on public PPE datasets and improves through site-specific images annotated in the Training Lab.</p>
+          <p>Safety helmet (with helmet colour), hi-vis vest, safety footwear and mobile phone use, with a live worker count. The detection model is trained on public PPE datasets and improves through site-specific images annotated in the Training Lab.</p>
         </div>
         <div className="gearband__signs">
           {PPE_ITEMS.map((p) => (

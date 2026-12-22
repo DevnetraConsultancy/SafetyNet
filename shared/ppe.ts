@@ -1,5 +1,5 @@
 // The SafetyNet checks and the rule that decides green (compliant) or red (violation) per worker.
-// Six detections: worker count, helmet yes/no, helmet colour, mobile phone use, hi-vis vest / PPE kit, safety footwear.
+// Six detections: worker count, helmet yes/no, helmet colour, mobile phone use, hi-vis vest, safety footwear.
 // Helmet colour is read from the helmet's pixels (see helmetColor.ts); the others come from the model.
 
 export type PpeId = "helmet" | "vest" | "shoes" | "phone";
@@ -14,7 +14,7 @@ export interface PpeItem {
 
 export const PPE_ITEMS: PpeItem[] = [
   { id: "helmet", label: "Safety Helmet", short: "Helmet", violation: "No safety helmet", rule: "wear" },
-  { id: "vest", label: "Hi-Vis Vest / PPE Kit", short: "Vest", violation: "No hi-vis vest", rule: "wear" },
+  { id: "vest", label: "Hi-Vis Vest", short: "Vest", violation: "No hi-vis vest", rule: "wear" },
   { id: "shoes", label: "Safety Footwear", short: "Footwear", violation: "No safety footwear", rule: "wear" },
   { id: "phone", label: "No Mobile Phone Use", short: "Phone", violation: "Mobile phone use", rule: "prohibit" },
 ];
