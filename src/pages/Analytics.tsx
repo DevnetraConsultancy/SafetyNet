@@ -7,6 +7,7 @@ import { PeriodPicker } from "../components/PeriodPicker";
 import { api, type EventRow } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { cameraLabel, useStructure } from "../lib/structure";
+import { reportFileName } from "../lib/reportName";
 import { buildReport, istStamp, ITEM_NAMES, todayIst, type AnalyticsData, type Period } from "../lib/analytics";
 
 const PERIODS: { id: Period; label: string }[] = [{ id: "day", label: "Daily" }, { id: "month", label: "Monthly" }, { id: "year", label: "Yearly" }];
@@ -69,7 +70,7 @@ export default function Analytics() {
     try {
       const { makeReportPdf } = await import("../lib/reportPdf");
       const blob = await makeReportPdf({ report, data, department: deptName, departmentId: deptId, org: user?.org_name ?? "", logo: user?.org_logo ?? null });
-      const name = `SafetyNet-Violation-Report-${deptName.replace(/[^A-Za-z0-9]+/g, "-")}-${report.label.replace(/\s+/g, "-")}.pdf`;
+      const name = reportFileName(data.period, data.date, user?.org_name ?? "", deptName, new Date());
       setPdf({ url: URL.createObjectURL(blob), name });
     } catch (e) {
       setError(`The PDF could not be created: ${(e as Error).message}`);
@@ -209,7 +210,7 @@ export default function Analytics() {
             <a className="btn btn--primary btn--sm" href={pdf.url} download={pdf.name}>Download</a>
             <button className="pdfview__close" onClick={closePdf} aria-label="Close">✕</button>
           </div>
-          <iframe src={pdf.url} title="PDF Report" />
+          <iframe src={`${pdf.url}#toolbar=0&navpanes=0`} title="PDF Report" />
         </div>
       )}
     </>

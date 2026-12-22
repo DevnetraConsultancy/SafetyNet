@@ -22,6 +22,20 @@ function ramp(n: number): [number, number, number][] {
 }
 
 /** Loads an image URL (same origin, signed-in) as a small JPEG data URL. */
+/** A same-site PNG as a data URL, transparency kept. */
+async function pngData(url: string): Promise<{ data: string; w: number; h: number } | null> {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    const bmp = await createImageBitmap(blob);
+    const data = await new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result as string); r.onerror = bad; r.readAsDataURL(blob); });
+    return { data, w: bmp.width, h: bmp.height };
+  } catch {
+    return null;
+  }
+}
+
 async function imageData(url: string, maxW: number): Promise<{ data: string; w: number; h: number } | null> {
   try {
     const res = await fetch(url, { credentials: "same-origin" });
@@ -58,6 +72,7 @@ export async function makeReportPdf({ report, data, department, departmentId, or
   report: Report; data: AnalyticsData; department: string; departmentId?: string | null; org: string; logo: string | null;
 }): Promise<Blob> {
   const doc = new jsPDF({ unit: "mm", format: "a4" });
+  doc.setProperties({ title: `SafetyNet ${PERIOD_NAME[report.period]} Report - ${org} - ${department} - ${report.label}`, author: "SafetyNet", creator: "SafetyNet" });
   const W = 210, M = 14, CW = W - 2 * M;
   let y = 0;
   const text = (s: string, x: number, yy: number, size: number, style: "normal" | "bold" = "normal", color = INK, opts?: { align?: "left" | "right" | "center" }) => {
@@ -76,6 +91,16 @@ export async function makeReportPdf({ report, data, department, departmentId, or
   text("Safety", M, 13, 16, "bold", [255, 255, 255]);
   text("Net", M + doc.getTextWidth("Safety") + 0.4, 13, 16, "normal", YELLOW);
   text("Industrial Safety Compliance", M, 19.5, 8.5, "normal", [200, 200, 192]);
+  // Developer credit: C-DAC (white logo with transparency, drawn as PNG so it stays sharp on the black band).
+  const cdac = await pngData("/logos/cdac.png");
+  if (cdac) {
+    const lx = 66, lh = 13, lw = (cdac.w / cdac.h) * lh;
+    doc.setDrawColor(70, 70, 66);
+    doc.setLineWidth(0.3);
+    doc.line(lx - 4, 7, lx - 4, 23);
+    text("Developed by", lx, 9, 6.5, "normal", [200, 200, 192]);
+    doc.addImage(cdac.data, "PNG", lx, 10.5, lw, lh);
+  }
   let orgX = W - M;
   if (logo) {
     const img = await imageData(`/api/org/logo?v=${encodeURIComponent(logo)}`, 200);
@@ -87,7 +112,11 @@ export async function makeReportPdf({ report, data, department, departmentId, or
       orgX = W - M - w - 7;
     }
   }
-  text(org, orgX, 14, 11, "bold", [255, 255, 255], { align: "right" });
+  // Shrink a long organisation name so it never runs into the developer credit.
+  let orgSize = 11;
+  doc.setFont("helvetica", "bold");
+  while (orgSize > 7 && (doc.setFontSize(orgSize), doc.getTextWidth(org)) > orgX - 92) orgSize -= 0.5;
+  text(org, orgX, 14, orgSize, "bold", [255, 255, 255], { align: "right" });
   text(department, orgX, 20, 9, "normal", [200, 200, 192], { align: "right" });
 
   // Title
