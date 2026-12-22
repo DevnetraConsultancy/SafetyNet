@@ -13,10 +13,10 @@ export interface PpeItem {
 }
 
 export const PPE_ITEMS: PpeItem[] = [
-  { id: "helmet", label: "Safety helmet", short: "Helmet", violation: "No safety helmet", rule: "wear" },
-  { id: "vest", label: "Hi-vis vest / PPE kit", short: "Vest", violation: "No hi-vis vest", rule: "wear" },
-  { id: "shoes", label: "Safety footwear", short: "Footwear", violation: "No safety footwear", rule: "wear" },
-  { id: "phone", label: "No mobile phone use", short: "Phone", violation: "Mobile phone use", rule: "prohibit" },
+  { id: "helmet", label: "Safety Helmet", short: "Helmet", violation: "No safety helmet", rule: "wear" },
+  { id: "vest", label: "Hi-Vis Vest / PPE Kit", short: "Vest", violation: "No hi-vis vest", rule: "wear" },
+  { id: "shoes", label: "Safety Footwear", short: "Footwear", violation: "No safety footwear", rule: "wear" },
+  { id: "phone", label: "No Mobile Phone Use", short: "Phone", violation: "Mobile phone use", rule: "prohibit" },
 ];
 
 export const PPE_BY_ID = Object.fromEntries(PPE_ITEMS.map((p) => [p.id, p])) as Record<PpeId, PpeItem>;

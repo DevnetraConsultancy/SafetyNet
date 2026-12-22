@@ -231,7 +231,7 @@ function DeptCard({ dept, cams, editing, dragging, grip, onEdit, onDone, onTest,
         )}
         {!editing && <span className="dept__count">{cams.length} {cams.length === 1 ? "camera" : "cameras"}</span>}
         {!editing ? (
-          <div className="row-actions"><button className="icon-btn" onClick={onEdit}>Edit</button></div>
+          <div className="row-actions"><button className="icon-btn icon-btn--sm" onClick={onEdit}>Edit</button></div>
         ) : confirmDelete ? (
           <div className="row-actions">
             <span className="muted" style={{ alignSelf: "center" }}>Delete {dept.name}{cams.length ? ` and its ${cams.length} ${cams.length === 1 ? "camera" : "cameras"}` : ""}?</span>
@@ -254,7 +254,8 @@ function DeptCard({ dept, cams, editing, dragging, grip, onEdit, onDone, onTest,
         <div className="empty" style={{ padding: 20 }}>No cameras in this department yet. Select Edit to add cameras.</div>
       ) : (
         <div style={{ overflowX: "auto" }}>
-          <table className={`data-table ${editing ? "data-table--edit" : ""}`}>
+          <table className={`data-table ${editing ? "data-table--edit" : "cfg-table"}`}>
+            {!editing && <colgroup><col style={{ width: "28%" }} /><col style={{ width: "19%" }} /><col style={{ width: "29%" }} /><col style={{ width: "12%" }} /><col style={{ width: "12%" }} /></colgroup>}
             <thead>
               <tr>
                 {editing && <th className="grip-cell"><span className="sr-only">Order</span></th>}
@@ -269,10 +270,10 @@ function DeptCard({ dept, cams, editing, dragging, grip, onEdit, onDone, onTest,
                   <tr key={c.id}>
                     <td className="cam-name"><b>{c.name}</b>{c.location && <span className="muted"> ({c.location})</span>}</td>
                     <td className="mono">{c.mac_address ?? "—"}</td>
-                    <td className="mono muted url-cell">{c.stream_url ?? "—"}</td>
+                    <td className="mono muted url-cell" title={c.stream_url ?? undefined}>{c.stream_url ?? "—"}</td>
                     <td className="added-on"><span>{at.date}</span><span className="muted">{at.time}</span></td>
                     <td className="tool-cell">
-                      <button className="icon-btn" onClick={() => onTest(c)} aria-label={`Test camera ${c.name}`}>Test Camera</button>
+                      <button className="icon-btn icon-btn--sm" onClick={() => onTest(c)} aria-label={`Test camera ${c.name}`}>Test Camera</button>
                     </td>
                   </tr>
                 );

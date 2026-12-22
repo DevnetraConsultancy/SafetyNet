@@ -36,6 +36,7 @@ export default function Shell() {
                 <span>{user.org_name}</span>
               </div>
             )}
+            <div className="sidebar__nav">
             <NavTree structure={structure} />
             {isAdmin && (
               <div className="sidebar__admin">
@@ -44,6 +45,7 @@ export default function Shell() {
                 <NavLink to="/app/configuration" className="nav-link"><IconSettings /><span>Configuration</span></NavLink>
               </div>
             )}
+            </div>
           </>
         )}
         <div className="sidebar__me">

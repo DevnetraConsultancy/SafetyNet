@@ -5,6 +5,7 @@ import { PpeSign } from "../components/PpeSign";
 import { ClockPicker } from "../components/ClockPicker";
 import { api, type EventRow } from "../lib/api";
 import { cameraLabel, useStructure } from "../lib/structure";
+import { ITEM_NAMES } from "../lib/analytics";
 
 interface Stats { total: number; byItem: Record<string, number> }
 
@@ -122,7 +123,7 @@ export default function Events() {
             <PpeSign id={p.id} size={34} tone="stop" />
             <div>
               <b className="num">{stats?.byItem[p.id] ?? (stats ? 0 : "–")}</b>
-              <span>{p.id === "phone" ? "Mobile Phone Use" : p.short === "Vest" ? "Hi-vis Vest / PPE Kit" : p.label}</span>
+              <span>{ITEM_NAMES[p.id]}</span>
             </div>
           </div>
         ))}

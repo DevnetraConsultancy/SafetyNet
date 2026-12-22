@@ -264,7 +264,7 @@ export default function Detect() {
     } catch (e) {
       const name = (e as DOMException).name;
       setError(name === "NotAllowedError"
-        ? "Camera permission was blocked. Allow camera access in the browser's address bar, then press Start camera again."
+        ? "Camera permission was blocked. Allow camera access in the browser's address bar, then press Start Camera again."
         : name === "NotFoundError" ? "No camera was found on this device." : (e as Error).message);
     }
   }
@@ -389,7 +389,7 @@ export default function Detect() {
                     <h2>Live Camera</h2>
                     <p>The browser will request camera permission. Inference runs on this device; video is not uploaded.</p>
                     <button className="btn btn--primary" onClick={startCamera}>
-                      <IconCamera /> Start camera
+                      <IconCamera /> Start Camera
                     </button>
                     {eng.status === "loading" && <p className="stage__note" role="status">{loadingText}</p>}
                   </>

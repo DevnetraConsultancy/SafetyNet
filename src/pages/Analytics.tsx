@@ -7,7 +7,7 @@ import { PeriodPicker } from "../components/PeriodPicker";
 import { api, type EventRow } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { cameraLabel, useStructure } from "../lib/structure";
-import { buildReport, istStamp, todayIst, type AnalyticsData, type Period } from "../lib/analytics";
+import { buildReport, istStamp, ITEM_NAMES, todayIst, type AnalyticsData, type Period } from "../lib/analytics";
 
 const PERIODS: { id: Period; label: string }[] = [{ id: "day", label: "Daily" }, { id: "month", label: "Monthly" }, { id: "year", label: "Yearly" }];
 const PAGE = 10;
@@ -91,7 +91,10 @@ export default function Analytics() {
   return (
     <>
       <div className="an-head">
-        <Link className="an-back" to={`/app/events${deptId ? `?department=${deptId}` : ""}`}>‹ Violation Log</Link>
+        <Link className="back-btn" to={`/app/events${deptId ? `?department=${deptId}` : ""}`}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+          <span>Back to Violation Log</span>
+        </Link>
         <h1>Analytics: <span className="vlog-head__dept">{deptName}</span></h1>
       </div>
 
@@ -115,7 +118,7 @@ export default function Analytics() {
           <b className="num">{report ? report.total : "–"}</b>
           <span>Total Violations</span>
         </div>
-        {(report?.items ?? [{ id: "helmet", name: "Helmet", n: -1 }, { id: "vest", name: "Hi-vis Vest / PPE Kit", n: -1 }, { id: "shoes", name: "Safety Footwear", n: -1 }, { id: "phone", name: "Mobile Phone Use", n: -1 }]).map((i) => (
+        {(report?.items ?? (Object.keys(ITEM_NAMES) as (keyof typeof ITEM_NAMES)[]).map((id) => ({ id, name: ITEM_NAMES[id], n: -1 }))).map((i) => (
           <div key={i.id} className="vcard">
             <PpeSign id={i.id} size={34} tone="stop" />
             <div><b className="num">{i.n < 0 ? "–" : i.n}</b><span>{i.name}</span></div>

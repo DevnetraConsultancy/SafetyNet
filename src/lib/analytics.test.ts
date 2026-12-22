@@ -19,7 +19,7 @@ describe("analytics", () => {
     expect(r.hours.slices.map((s) => s.n)).toEqual([0, 0, 2, 3, 0, 0]);
     expect(r.items.map((i) => i.n)).toEqual([4, 2, 0, 1]);
     expect(r.summary[0]).toBe("5 violations were recorded on 22-12-2026.");
-    expect(r.summary[1]).toContain("Helmet was the most frequent (4 of 5, 80%)");
+    expect(r.summary[1]).toContain("Safety Helmet was the most frequent (4 of 5, 80%)");
     expect(r.summary[2]).toBe("Most violations occurred between 12:00–16:00 (3).");
   });
 

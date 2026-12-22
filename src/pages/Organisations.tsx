@@ -6,7 +6,7 @@ import { Modal } from "../components/Modal";
 interface Org { id: string; name: string; created_at: string; users: number; cameras: number; admins: string | null }
 interface MailStatus { clientSecretSet: boolean; sender: string | null }
 
-const day = (s: string) => new Date(s.replace(" ", "T") + "Z").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+const day = (s: string) => { const d = new Date(s.replace(" ", "T") + "Z"); return `${String(d.getDate()).padStart(2, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}-${d.getFullYear()}`; };
 
 /** Master Administrator: every organisation using SafetyNet, and the email connection. */
 export default function Organisations() {

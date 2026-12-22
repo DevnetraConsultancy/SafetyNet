@@ -56,7 +56,7 @@ function masterEmail(env: Env) {
 }
 
 function masterUser(env: Env): SessionUser {
-  return { id: MASTER_ID, email: masterEmail(env), name: "Master account", picture: null, role: "master", org_id: null, org_name: null };
+  return { id: MASTER_ID, email: masterEmail(env), name: "Master Account", picture: null, role: "master", org_id: null, org_name: null };
 }
 
 function clean(v: unknown, max = 200): string | null {

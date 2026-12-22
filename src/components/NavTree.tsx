@@ -20,12 +20,12 @@ function Toggle({ open, label, onClick }: { open: boolean; label: string; onClic
   );
 }
 
-function Row({ depth, to, active, icon, label, toggle, onLabel }: {
-  depth: number; to?: string; active?: boolean; icon?: ReactNode; label: string; toggle?: ReactNode; onLabel?: () => void;
+function Row({ depth, to, active, section, icon, label, toggle, onLabel }: {
+  depth: number; to?: string; active?: boolean; section?: boolean; icon?: ReactNode; label: string; toggle?: ReactNode; onLabel?: () => void;
 }) {
   const body = <>{icon}<span className="tree__text" title={label}>{label}</span></>;
   return (
-    <div className={`tree__row tree__row--d${depth} ${active ? "is-active" : ""}`}>
+    <div className={`tree__row tree__row--d${depth} ${active ? "is-active" : section ? "is-section" : ""}`}>
       {to ? (
         <Link to={to} className="tree__label" aria-current={active ? "page" : undefined}>{body}</Link>
       ) : (
@@ -53,11 +53,15 @@ export function NavTree({ structure }: { structure: Structure | null }) {
   const has = (k: string) => open.has(k);
 
   const onLive = loc.pathname === "/app";
-  const onLog = loc.pathname === "/app/events";
+  const onLog = loc.pathname.startsWith("/app/events");
+  const onAnalytics = loc.pathname === "/app/events/analytics";
+  // The pages open the first department / its first camera when the address names none, so mark that one.
+  const liveCam = q.get("camera") ?? (deps.map((d) => cams.find((c) => c.department_id === d.id)).find(Boolean)?.id ?? null);
+  const logDept = q.get("department") ?? (onAnalytics ? null : deps[0]?.id ?? null);
 
   return (
     <div className="tree" role="tree" aria-label="Monitoring">
-      <Row depth={0} to="/app" active={onLive && !q.get("camera")} icon={<IconScan />} label="Live Monitoring"
+      <Row depth={0} to="/app" active={onLive && !liveCam} section={onLive} icon={<IconScan />} label="Live Monitoring"
         toggle={<Toggle open={has("live")} label="Live Monitoring" onClick={() => flip("live")} />} />
       {has("live") && (
         deps.length === 0 ? <div className="tree__empty">No Departments Yet</div> : deps.map((d) => {
@@ -65,23 +69,23 @@ export function NavTree({ structure }: { structure: Structure | null }) {
           const k = `live:${d.id}`;
           return (
             <div key={d.id} role="group">
-              <Row depth={1} label={d.name} onLabel={() => flip(k)}
+              <Row depth={1} label={d.name} onLabel={() => flip(k)} section={onLive && list.some((c) => c.id === liveCam)}
                 toggle={<Toggle open={has(k)} label={d.name} onClick={() => flip(k)} />} />
               {has(k) && (list.length === 0
                 ? <div className="tree__empty tree__empty--d2">No Cameras</div>
                 : list.map((c) => (
-                  <Row key={c.id} depth={2} to={`/app?camera=${c.id}`} active={onLive && q.get("camera") === c.id} label={cameraLabel(c)} />
+                  <Row key={c.id} depth={2} to={`/app?camera=${c.id}`} active={onLive && liveCam === c.id} label={cameraLabel(c)} />
                 )))}
             </div>
           );
         })
       )}
 
-      <Row depth={0} to="/app/events" active={onLog && !q.get("department")} icon={<IconLog />} label="Violation Log"
+      <Row depth={0} to="/app/events" active={onLog && !logDept} section={onLog} icon={<IconLog />} label="Violation Log"
         toggle={<Toggle open={has("log")} label="Violation Log" onClick={() => flip("log")} />} />
       {has("log") && (
         deps.length === 0 ? <div className="tree__empty">No Departments Yet</div> : deps.map((d) => (
-          <Row key={d.id} depth={1} to={`/app/events?department=${d.id}`} active={onLog && q.get("department") === d.id} label={d.name} />
+          <Row key={d.id} depth={1} to={`/app/events?department=${d.id}`} active={onLog && logDept === d.id} label={d.name} />
         ))
       )}
     </div>

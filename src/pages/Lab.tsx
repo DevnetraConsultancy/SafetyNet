@@ -14,7 +14,7 @@ interface ModelRow {
 const COLAB_URL = "https://colab.research.google.com/github/DevnetraConsultancy/SafetyNet/blob/main/notebooks/SafetyNet_Train_PPE_Model.ipynb";
 const pct = (v: number | null | undefined) => (v == null ? "–" : `${(v * 100).toFixed(1)}%`);
 const mb = (b: number | null) => (b == null ? "–" : `${(b / 1024 / 1024).toFixed(0)} MB`);
-const day = (s: string) => new Date(s.replace(" ", "T") + "Z").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+const day = (s: string) => { const d = new Date(s.replace(" ", "T") + "Z"); return `${String(d.getDate()).padStart(2, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}-${d.getFullYear()}`; };
 
 function imageSize(file: File): Promise<{ w: number; h: number }> {
   return new Promise((res, rej) => {
@@ -71,7 +71,7 @@ export default function Lab() {
           Images <span className="count num">{images?.length ?? 0}</span>
         </button>
         <button role="tab" aria-selected={tab === "export"} aria-pressed={tab === "export"} onClick={() => setTab("export")}>
-          Export and train
+          Export and Train
         </button>
         <button role="tab" aria-selected={tab === "models"} aria-pressed={tab === "models"} onClick={() => setTab("models")}>
           Models <span className="count num">{models?.length ?? 0}</span>
