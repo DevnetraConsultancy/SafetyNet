@@ -436,20 +436,17 @@ export default function Detect() {
 
         <aside>
           <section className="panel">
-            <h2>Detections</h2>
+            <h2 className="panel__title">Detections</h2>
             <div className="gear-list">
               {PPE_ITEMS.map((p) => {
                 const can = supported(p.id);
                 const on = required.includes(p.id) && can;
                 return (
-                  <button key={p.id} type="button" className={`det-btn${on ? " is-on" : ""}${can ? "" : " is-unavailable"}`} aria-pressed={on} disabled={!can}
-                    onClick={() => toggle(p.id)} title={can ? `${on ? "Turn off" : "Turn on"} the ${DET_NAMES[p.id]} check` : "Needs a model trained with this class"}>
+                  <label key={p.id} className={`gear-toggle${can ? "" : " is-unavailable"}`} title={can ? undefined : "Needs a model trained with this class"}>
+                    <input type="checkbox" checked={on} disabled={!can} onChange={() => toggle(p.id)} />
                     <PpeSign id={p.id} size={34} tone={on ? "default" : "muted"} />
-                    <span className="det-btn__text">
-                      {DET_NAMES[p.id]}
-                      {can ? <em className="det-btn__state">{on ? "On" : "Off"}</em> : <small>Needs a model trained with this class</small>}
-                    </span>
-                  </button>
+                    <span className="gear-toggle__text">{DET_NAMES[p.id]}</span>
+                  </label>
                 );
               })}
             </div>

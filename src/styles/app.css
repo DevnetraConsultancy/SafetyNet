@@ -882,14 +882,8 @@ tr.is-false .thumb { filter: grayscale(1); }
 .fa-note { font-size: 12px; color: var(--steel); }
 
 
-/* Detections (Live Monitoring): four on/off buttons */
-.det-btn { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 2px solid var(--line); border-radius: var(--r-sm); background: #fff; cursor: pointer; text-align: left; color: var(--ink); font: inherit; transition: background .15s, border-color .15s; }
-.det-btn:hover:not(:disabled) { border-color: var(--ink); }
-.det-btn.is-on { border-color: var(--ink); background: #FFF4C7; }
-.det-btn:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
-.det-btn.is-unavailable { cursor: not-allowed; opacity: .7; }
-.det-btn__text { display: grid; gap: 3px; font: 600 15px/1.1 var(--font-display); }
-.det-btn__text small { font: 400 12px/1.2 var(--font-body); color: var(--steel); }
-.det-btn__state { justify-self: start; font-style: normal; font: 700 11px/1 var(--font-display); letter-spacing: .03em; padding: 3px 7px; border-radius: 99px; background: #ECECE6; color: var(--steel); }
-.det-btn.is-on .det-btn__state { background: var(--ink); color: var(--yellow); }
-@media (prefers-reduced-motion: reduce) { .det-btn { transition: none; } }
+/* Detections (Live Monitoring): four checks, on = yellow with a black border, off = white with a grey icon */
+.panel h2.panel__title { margin-bottom: 14px; }
+.gear-toggle { min-height: 56px; }
+.gear-toggle__text { white-space: nowrap; }
+.gear-toggle:not(:has(input:checked)) .gear-toggle__text { color: var(--steel); }
