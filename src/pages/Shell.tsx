@@ -41,8 +41,8 @@ export default function Shell() {
             {isAdmin && (
               <div className="sidebar__admin">
                 <div className="nav-sep">Administration</div>
-                <NavLink to="/app/organisation" className="nav-link"><IconUsers /><span>Organisation Management</span></NavLink>
                 <NavLink to="/app/configuration" className="nav-link"><IconSettings /><span>Configuration</span></NavLink>
+                <NavLink to="/app/organisation" className="nav-link"><IconUsers /><span>Organisation Management</span></NavLink>
               </div>
             )}
             </div>
