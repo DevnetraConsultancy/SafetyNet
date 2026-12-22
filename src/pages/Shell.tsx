@@ -21,7 +21,7 @@ export default function Shell() {
   return (
     <div className="shell">
       <nav className="sidebar" aria-label="Main">
-        <Brand to="/app" />
+        <Brand to={isMaster ? "/app" : "/app/dashboard"} />
         {isMaster ? (
           <>
             <NavLink to="/app/organisations" className="nav-link"><IconBuilding /><span>Organisations</span></NavLink>

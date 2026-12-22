@@ -60,7 +60,7 @@ async function imageData(url: string, maxW: number): Promise<{ data: string; w: 
 async function allEvents(data: AnalyticsData, department: string | null) {
   const out: EventRow[] = [];
   for (let offset = 0; offset < 300; offset += 100) {
-    const q = new URLSearchParams({ from: data.range.from, to: data.range.to, limit: "100", offset: String(offset) });
+    const q = new URLSearchParams({ from: data.range.from, to: data.range.to, limit: "100", offset: String(offset), confirmed: "1" });
     if (department) q.set("department", department);
     const r = await api<{ total: number; events: EventRow[] }>(`/events?${q}`);
     out.push(...r.events);

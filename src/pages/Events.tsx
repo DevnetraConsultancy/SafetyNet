@@ -6,6 +6,7 @@ import { ClockPicker } from "../components/ClockPicker";
 import { api, type EventRow } from "../lib/api";
 import { cameraLabel, uploadedLabel, useStructure } from "../lib/structure";
 import { ITEM_NAMES } from "../lib/analytics";
+import { useAuth } from "../lib/auth";
 
 interface Stats { total: number; byItem: Record<string, number> }
 
@@ -26,6 +27,7 @@ const PAGE_SIZES = [10, 25, 50];
 export default function Events() {
   const [params, setParams] = useSearchParams();
   const structure = useStructure(true);
+  const { user } = useAuth();
   const deptId = params.get("department");
   const dept = structure?.departments.find((d) => d.id === deptId) ?? null;
 
@@ -60,6 +62,9 @@ export default function Events() {
   const from = range ? range.from : day;
   const to = range ? range.to : addDays(day, 1);
   const waitForDefault = !deptId && !!structure?.departments.length;
+  const isAdmin = user?.role === "admin";
+  const [reload, setReload] = useState(0);
+  const [marking, setMarking] = useState<string | null>(null);
 
   useEffect(() => { setPage(0); }, [deptId, dayParam, range, pageSize]);
 
@@ -78,7 +83,20 @@ export default function Events() {
     return () => { alive = false; };
     // from/to derive from day and range
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deptId, dayParam, range, page, pageSize, waitForDefault]);
+  }, [deptId, dayParam, range, page, pageSize, waitForDefault, reload]);
+
+  async function markFalse(e: EventRow, value: boolean) {
+    setMarking(e.id);
+    setError(null);
+    try {
+      await api(`/events/${e.id}/false-alarm`, { method: "PUT", body: JSON.stringify({ false_alarm: value }) });
+      setReload((n) => n + 1);
+    } catch (err) {
+      setError(`Could not update the violation: ${(err as Error).message}`);
+    } finally {
+      setMarking(null);
+    }
+  }
 
   function goDay(d: Date) {
     const next = new URLSearchParams(params);
@@ -159,14 +177,14 @@ export default function Events() {
           <table className="data-table">
             <thead>
               <tr>
-                <th>Snapshot</th><th>Timestamp</th><th>Missing PPE</th><th>Non-compliant</th><th>Camera</th><th>Alert</th>
+                <th>Snapshot</th><th>Timestamp</th><th>Missing PPE</th><th>Non-compliant</th><th>Camera</th><th>Alert</th>{isAdmin && <th><span className="sr-only">Review</span></th>}
               </tr>
             </thead>
             <tbody>
               {(events ?? []).map((e) => {
                 const t = fromServer(e.created_at);
                 return (
-                  <tr key={e.id}>
+                  <tr key={e.id} className={e.false_alarm ? "is-false" : undefined}>
                     <td>{e.image_url ? <a href={e.image_url} target="_blank" rel="noreferrer"><img className="thumb" src={e.image_url} alt="Violation Snapshot" loading="lazy" /></a> : <span className="thumb" />}</td>
                     <td className="mono">{fmtDate(t)}<br /><span className="muted">{fmtTime(t)}</span></td>
                     <td>
@@ -182,7 +200,17 @@ export default function Events() {
                       {e.source !== "camera" && <div className="upload-note">{uploadedLabel(e.source)}</div>}
                       {!deptId && e.department_name && <div className="muted" style={{ fontSize: 13 }}>{e.department_name}</div>}
                     </td>
-                    <td><AlertCell e={e} /></td>
+                    <td>{e.false_alarm
+                      ? <div className="pill-stack"><span className="pill pill--false" title={e.false_alarm_by_name ? `Marked by ${e.false_alarm_by_name}` : undefined}>False Alarm</span><span className="fa-note">Not counted</span></div>
+                      : <AlertCell e={e} />}</td>
+                    {isAdmin && (
+                      <td className="tool-cell">
+                        <button className="icon-btn icon-btn--sm" disabled={marking === e.id} onClick={() => void markFalse(e, !e.false_alarm)}
+                          title={e.false_alarm ? "Count this violation again" : "Mark as a false alarm: it stays here but leaves all counts, Analytics and PDF reports"}>
+                          {e.false_alarm ? "Undo" : "False Alarm"}
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 );
               })}

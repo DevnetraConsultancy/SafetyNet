@@ -52,7 +52,7 @@ export default function Analytics() {
   useEffect(() => {
     if (!data) return;
     let alive = true;
-    const q = new URLSearchParams({ from: data.range.from, to: data.range.to, limit: String(PAGE), offset: String(page * PAGE) });
+    const q = new URLSearchParams({ from: data.range.from, to: data.range.to, limit: String(PAGE), offset: String(page * PAGE), confirmed: "1" });
     if (deptId) q.set("department", deptId);
     api<{ total: number; events: EventRow[] }>(`/events?${q}`)
       .then((r) => { if (alive) { setRows(r.events); setTotal(r.total); } })

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { IconLog, IconScan } from "./Icons";
+import { IconDashboard, IconLog, IconScan } from "./Icons";
 import { cameraLabel, type Structure } from "../lib/structure";
 
 const KEY = "sn.navOpen";
@@ -61,6 +61,7 @@ export function NavTree({ structure }: { structure: Structure | null }) {
 
   return (
     <div className="tree" role="tree" aria-label="Monitoring">
+      <Row depth={0} to="/app/dashboard" active={loc.pathname === "/app/dashboard"} icon={<IconDashboard />} label="Dashboard" />
       <Row depth={0} to="/app" active={onLive && !liveCam} section={onLive} icon={<IconScan />} label="Live Monitoring"
         toggle={<Toggle open={has("live")} label="Live Monitoring" onClick={() => flip("live")} />} />
       {has("live") && (

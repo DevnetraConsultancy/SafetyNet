@@ -519,6 +519,7 @@ app.get("/events/analytics", requireUser, async (c) => {
   const args: unknown[] = [...sc.args];
   const dept = c.req.query("department");
   if (dept) { where.push("e.department_id = ?"); args.push(dept); }
+  where.push("e.false_alarm = 0");
   const w = where.join(" AND ");
   const local = `'+${IST_MIN} minutes'`;
 
@@ -549,11 +550,14 @@ function paging(c: Context<AppEnv>, normal: number, most: number) {
 app.get("/events", requireUser, async (c) => {
   const { limit, offset } = paging(c, 10, 200);
   const f = eventFilter(c, "e.");
+  // ?confirmed=1 leaves out false alarms (Analytics and PDF reports); the Violation Log shows them with a mark.
+  if (c.req.query("confirmed") === "1") f.sql += " AND e.false_alarm = 0";
   const sql = `SELECT e.id, e.source, e.required_ppe, e.missing_ppe, e.people_total, e.people_red, e.image_key,
                       e.alert_siren, e.alert_email, e.alert_email_error,
                       e.reviewed, e.sent_to_training, e.created_at, u.name AS user_name, u.email AS user_email,
+                      e.false_alarm, e.false_alarm_at, fu.name AS false_alarm_by_name,
                       k.name AS camera_name, k.location AS camera_location, d.name AS department_name
-               FROM events e JOIN users u ON u.id = e.user_id
+               FROM events e JOIN users u ON u.id = e.user_id LEFT JOIN users fu ON fu.id = e.false_alarm_by
                LEFT JOIN cameras k ON k.id = e.camera_id LEFT JOIN departments d ON d.id = e.department_id
                WHERE ${f.sql}
                ORDER BY e.created_at DESC LIMIT ? OFFSET ?`;
@@ -575,12 +579,68 @@ app.get("/events", requireUser, async (c) => {
 /** Counters for the same filters: total violations and how many involved each PPE item. */
 app.get("/events/stats", requireUser, async (c) => {
   const f = eventFilter(c, "e.");
+  f.sql += " AND e.false_alarm = 0";
   const [total, items] = await Promise.all([
     c.env.DB.prepare(`SELECT COUNT(*) AS n FROM events e WHERE ${f.sql}`).bind(...f.args).first<{ n: number }>(),
     c.env.DB.prepare(`SELECT j.value AS item, COUNT(DISTINCT e.id) AS n FROM events e, json_each(e.missing_ppe) j WHERE ${f.sql} GROUP BY j.value`)
       .bind(...f.args).all<{ item: string; n: number }>(),
   ]);
   return c.json({ total: total?.n ?? 0, byItem: Object.fromEntries(items.results.map((r) => [r.item, r.n])) });
+});
+
+/** Marks a violation as a false alarm, or undoes it. Organisation administrators only. */
+app.put("/events/:id/false-alarm", requireUser, requireAdmin, async (c) => {
+  const user = c.get("user");
+  const body = await c.req.json<{ false_alarm?: unknown }>().catch(() => ({} as { false_alarm?: unknown }));
+  if (typeof body.false_alarm !== "boolean") return c.json({ error: "Say whether this is a false alarm." }, 400);
+  const sc = eventScope(user, "");
+  const r = body.false_alarm
+    ? await c.env.DB.prepare(`UPDATE events SET false_alarm = 1, false_alarm_by = ?, false_alarm_at = datetime('now') WHERE id = ? AND ${sc.sql}`)
+      .bind(user.id, c.req.param("id"), ...sc.args).run()
+    : await c.env.DB.prepare(`UPDATE events SET false_alarm = 0, false_alarm_by = NULL, false_alarm_at = NULL WHERE id = ? AND ${sc.sql}`)
+      .bind(c.req.param("id"), ...sc.args).run();
+  if (!r.meta.changes) return c.json({ error: "Violation not found." }, 404);
+  return c.json({ ok: true });
+});
+
+/**
+ * Dashboard: today (India Standard Time) for the organisation, false alarms left out.
+ * Cameras report only what SafetyNet knows: violations logged today and the time of the last one.
+ */
+app.get("/dashboard", requireUser, async (c) => {
+  const user = c.get("user");
+  if (!user.org_id) return c.json({ error: "Not available." }, 403);
+  const now = new Date(Date.now() + IST_MIN * 60_000);
+  const y = now.getUTCFullYear(), mo = now.getUTCMonth() + 1, d = now.getUTCDate();
+  const from = istToUtc(y, mo, d), to = istToUtc(y, mo, d + 1), weekFrom = istToUtc(y, mo, d - 6), yFrom = istToUtc(y, mo, d - 1);
+  const sc = eventScope(user, "e.");
+  const w = `${sc.sql} AND e.false_alarm = 0`;
+  const local = `'+${IST_MIN} minutes'`;
+  const [today, yesterday, items, depts, cams, week, latest, falseToday] = await Promise.all([
+    c.env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(e.people_red), 0) AS workers FROM events e WHERE ${w} AND e.created_at >= ? AND e.created_at < ?`).bind(...sc.args, from, to).first<{ n: number; workers: number }>(),
+    c.env.DB.prepare(`SELECT COUNT(*) AS n FROM events e WHERE ${w} AND e.created_at >= ? AND e.created_at < ?`).bind(...sc.args, yFrom, from).first<{ n: number }>(),
+    c.env.DB.prepare(`SELECT j.value AS item, COUNT(DISTINCT e.id) AS n FROM events e, json_each(e.missing_ppe) j WHERE ${w} AND e.created_at >= ? AND e.created_at < ? GROUP BY j.value`).bind(...sc.args, from, to).all<{ item: string; n: number }>(),
+    c.env.DB.prepare(`SELECT d.id, d.name, COUNT(e.id) AS n FROM departments d
+        LEFT JOIN events e ON e.department_id = d.id AND ${w} AND e.created_at >= ? AND e.created_at < ?
+        WHERE d.org_id = ? GROUP BY d.id ORDER BY n DESC, d.sort_order, d.name`).bind(...sc.args, from, to, user.org_id).all<{ id: string; name: string; n: number }>(),
+    c.env.DB.prepare(`SELECT k.id, k.name, k.location, d.id AS department_id, d.name AS department_name, COUNT(e.id) AS n, MAX(e.created_at) AS last_at
+        FROM cameras k JOIN departments d ON d.id = k.department_id
+        LEFT JOIN events e ON e.camera_id = k.id AND ${w} AND e.created_at >= ? AND e.created_at < ?
+        WHERE d.org_id = ? GROUP BY k.id ORDER BY n DESC, d.sort_order, k.sort_order, k.name`).bind(...sc.args, from, to, user.org_id).all(),
+    c.env.DB.prepare(`SELECT date(e.created_at, ${local}) AS d, COUNT(*) AS n FROM events e WHERE ${w} AND e.created_at >= ? AND e.created_at < ? GROUP BY d ORDER BY d`).bind(...sc.args, weekFrom, to).all<{ d: string; n: number }>(),
+    c.env.DB.prepare(`SELECT e.id, e.missing_ppe, e.people_red, e.people_total, e.source, e.created_at, e.image_key,
+        k.name AS camera_name, k.location AS camera_location, d.name AS department_name
+        FROM events e LEFT JOIN cameras k ON k.id = e.camera_id LEFT JOIN departments d ON d.id = e.department_id
+        WHERE ${w} ORDER BY e.created_at DESC LIMIT 6`).bind(...sc.args).all(),
+    c.env.DB.prepare(`SELECT COUNT(*) AS n FROM events e WHERE ${sc.sql} AND e.false_alarm = 1 AND e.created_at >= ? AND e.created_at < ?`).bind(...sc.args, from, to).first<{ n: number }>(),
+  ]);
+  return c.json({
+    date: `${y}-${pad2(mo)}-${pad2(d)}`,
+    today: today?.n ?? 0, yesterday: yesterday?.n ?? 0, workers: today?.workers ?? 0, falseAlarms: falseToday?.n ?? 0,
+    items: Object.fromEntries(items.results.map((r) => [r.item, r.n])),
+    departments: depts.results, cameras: cams.results, week: week.results,
+    latest: latest.results.map((r: Record<string, unknown>) => ({ ...r, missing_ppe: JSON.parse(String(r.missing_ppe)), image_url: r.image_key ? `/api/events/${r.id}/image` : null })),
+  });
 });
 
 app.get("/events/:id/image", requireUser, async (c) => {

@@ -32,6 +32,7 @@ const Detect = lazy(() => import("./pages/Detect"));
 const Events = lazy(() => import("./pages/Events"));
 const Analytics = lazy(() => import("./pages/Analytics"));
 const Users = lazy(() => import("./pages/Users"));
+const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Lab = lazy(() => import("./pages/Lab"));
 const Configuration = lazy(() => import("./pages/Configuration"));
 const Organisations = lazy(() => import("./pages/Organisations"));
@@ -51,6 +52,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/terms" element={<Terms />} />
             <Route path="/app" element={<Shell />}>
               <Route index element={<OrgOnly><Detect /></OrgOnly>} />
+              <Route path="dashboard" element={<OrgOnly><Dashboard /></OrgOnly>} />
               <Route path="events" element={<OrgOnly><Events /></OrgOnly>} />
               <Route path="events/analytics" element={<OrgOnly><Analytics /></OrgOnly>} />
               <Route path="organisation" element={<AdminOnly><Users /></AdminOnly>} />

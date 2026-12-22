@@ -38,6 +38,9 @@ export interface EventRow {
   alert_email?: "off" | "pending" | "sent" | "failed" | null;
   alert_email_error?: string | null;
   reviewed: number;
+  false_alarm?: number;
+  false_alarm_at?: string | null;
+  false_alarm_by_name?: string | null;
   sent_to_training: number;
   created_at: string;
   user_name: string;
